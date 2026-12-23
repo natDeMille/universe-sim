@@ -283,6 +283,22 @@ export class Engine {
     return level.descendants();
   }
 
+  // The whole chain a change travels along, in both directions: conditions
+  // fall to everything below, and summaries rise to everything above. Each
+  // entry carries what that level is reporting right now, so a person can
+  // watch a change move instead of being told that it does.
+  chain(levelName) {
+    const level = this.root.find(levelName);
+    if (!level) throw new Error('no level named ' + levelName);
+    const up = level.path().slice(0, -1);
+    const down = level.descendants().slice(1);
+    return [
+      ...up.map((l) => ({ level: l, direction: 'up', readings: l.summary })),
+      { level, direction: 'here', readings: level.summary },
+      ...down.map((l) => ({ level: l, direction: 'down', readings: l.summary })),
+    ];
+  }
+
   // ------------------------------------------------------------- rewind
   remember() {
     this.history.push({ time: this.time, states: this.snapshotStates() });

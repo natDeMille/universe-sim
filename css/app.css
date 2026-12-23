@@ -84,3 +84,10 @@ ul.levels .scale { color: var(--mute); font-size: 12px; }
 #stage-svg .child:hover circle { stroke: var(--accent); }
 #stage-svg .ring:hover circle { stroke: var(--accent); }
 #stage-svg g:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.link { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
+.link:hover .who { color: var(--accent); }
+.link .arrow { width: 12px; color: var(--mute); }
+.link .who { min-width: 96px; }
+.link.here .arrow { color: var(--accent); }
+.link.here .who { color: var(--ink); font-weight: 600; }

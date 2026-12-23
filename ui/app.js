@@ -229,13 +229,15 @@ function drawInspector() {
   conditions.append(el('div', { className: 'label', textContent: 'Conditions here' }));
   const effective = current.effectiveConditions();
   for (const [key, quantity] of Object.entries(effective)) {
-    const own = Object.prototype.hasOwnProperty.call(current.conditions, key);
+    const owner = ownerOf(current, key);
+    const own = owner === current;
     const field = el('div', { className: 'field' });
     const label = el('label', { htmlFor: 'c-' + key });
     const unit = quantity.unit ? ' ' + quantity.unit : '';
     label.append(
       el('span', { textContent: (quantity.label || key) + ' ' }),
-      el('span', { className: 'note', textContent: quantity.value + unit + (own ? '' : ' (inherited)') }),
+      el('span', { className: 'note',
+        textContent: quantity.value + unit + (own ? '' : ' (from ' + owner.label + ')') }),
     );
     const input = el('input', {
       type: 'range', id: 'c-' + key,
@@ -243,11 +245,33 @@ function drawInspector() {
       max: quantity.max ?? Math.max(100, quantity.value * 2),
       value: quantity.value, step: 'any',
     });
-    input.oninput = () => { engine.set(current.name, key, Number(input.value)); draw(); };
+    // A condition is changed where it lives, so everything below it feels the
+    // change, not just this level.
+    input.oninput = () => { engine.set(owner.name, key, Number(input.value)); draw(); };
     field.append(label, input);
     conditions.append(field);
   }
   box.append(conditions);
+
+  // The chain. Conditions fall to everything below, summaries rise to
+  // everything above, and this is what each level is reporting right now.
+  const chain = el('div', { className: 'card' });
+  chain.append(el('div', { className: 'label', textContent: 'The chain, live' }));
+  live.length = 0;
+  for (const link of engine.chain(current.name)) {
+    const row = el('div', { className: 'link ' + link.direction });
+    const arrow = link.direction === 'up' ? '↑' : link.direction === 'down' ? '↓' : '●';
+    const value = el('span', { className: 'note', textContent: readings(link.level) });
+    row.append(el('span', { className: 'arrow', textContent: arrow }));
+    row.append(el('span', { className: 'who', textContent: link.level.label }));
+    row.append(value);
+    row.onclick = () => goTo(link.level);
+    chain.append(row);
+    live.push({ level: link.level, node: value });
+  }
+  chain.append(el('p', { className: 'note',
+    textContent: 'Conditions fall to the levels below. What each level reports rises to the ones above.' }));
+  box.append(chain);
 
   const laws = el('div', { className: 'card' });
   laws.append(el('div', { className: 'label', textContent: 'Laws acting here' }));
@@ -268,10 +292,39 @@ function drawInspector() {
   }
   box.append(laws);
 
-  const reach = el('div', { className: 'card' });
-  reach.append(el('div', { className: 'label', textContent: 'A change here reaches' }));
-  reach.append(el('p', { textContent: engine.affected(current.name).map((l) => l.label).join(' → ') }));
-  box.append(reach);
+}
+
+// The chain's numbers change every frame, and rebuilding the panel that
+// often would fight with whatever slider is being dragged. So the rows stay
+// put and only their numbers are rewritten.
+const live = [];
+function refreshLive() {
+  for (const { level, node } of live) node.textContent = readings(level);
+}
+
+// Whatever a level reports, written out for a person. The engine does not
+// care what the names mean, so neither does this.
+function readings(level) {
+  const summary = Object.keys(level.summary || {}).length
+    ? level.summary
+    : Object.fromEntries(Object.entries(level.conditions).map(([k, q]) => [q.label || k, q.value]));
+  const parts = [];
+  for (const [key, value] of Object.entries(summary || {})) {
+    if (typeof value !== 'number') continue;
+    const shown = Number.isInteger(value) || Math.abs(value) >= 100 ? Math.round(value)
+      : Math.abs(value) >= 1 ? value.toFixed(1)
+      : value.toFixed(2);
+    parts.push(key + ' ' + shown);
+  }
+  return parts.join(' · ');
+}
+
+// The level a condition is set on: this one, or the nearest above it.
+function ownerOf(level, key) {
+  for (let l = level; l; l = l.parent) {
+    if (Object.prototype.hasOwnProperty.call(l.conditions, key)) return l;
+  }
+  return level;
 }
 
 function statusText(level) {
@@ -341,7 +394,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (playing) { engine.step(dt * speed()); sampleTrace(); drawStage(); $('#clock').textContent = clockText(); }
+  if (playing) { engine.step(dt * speed()); sampleTrace(); drawStage(); refreshLive(); $('#clock').textContent = clockText(); }
   requestAnimationFrame(frame);
 }
 
@@ -373,6 +426,9 @@ $('#save').onclick = () => {
     () => { $('#save').textContent = 'could not copy'; },
   );
 };
+
+// Handy in the browser console while we are still experimenting.
+window.sim = { engine, pack, get current() { return current; } };
 
 $('#pack-title').textContent = pack.title;
 draw();

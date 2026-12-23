@@ -296,5 +296,25 @@ test('listeners hear about changes', () => {
   }
 });
 
+console.log('\nthe chain');
+test('the chain runs from the top down through the level you are on', () => {
+  const engine = new Engine(build().universe);
+  const names = engine.chain('cell').map((l) => l.level.name);
+  eq(names.join(','), 'universe,body,cell', 'chain order');
+});
+test('the chain says which way each link carries a change', () => {
+  const engine = new Engine(build().universe);
+  const chain = engine.chain('cell');
+  eq(chain[0].direction, 'up', 'a level above');
+  eq(chain[2].direction, 'here', 'the level you are on');
+  eq(engine.chain('body')[2].direction, 'down', 'a level below');
+});
+test('the chain carries what each level is reporting', () => {
+  const engine = new Engine(build().universe);
+  engine.step(1);
+  const here = engine.chain('cell').find((l) => l.level.name === 'cell');
+  eq(typeof here.readings, 'object', 'readings');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);
