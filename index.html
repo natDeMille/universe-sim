@@ -22,12 +22,16 @@
     <div class="card">
       <div class="label">Levels</div>
       <ul class="levels" id="levels"></ul>
-      <p class="note">Pick a level to look at it. Everything stays on this page.</p>
+      <p class="note">Zoom with the stage, the wheel, or + and −. Everything stays on this page.</p>
     </div>
   </aside>
 
   <section class="stage-wrap">
     <div class="stage">
+      <div class="zoom">
+        <button class="btn icon" id="zoom-out" aria-label="Zoom out one level" title="Zoom out (-)">−</button>
+        <button class="btn icon" id="zoom-in" aria-label="Zoom in one level" title="Zoom in (+)">+</button>
+      </div>
       <svg id="stage-svg" role="img" aria-label="The level you are looking at, inside the ones above it"></svg>
     </div>
   </section>

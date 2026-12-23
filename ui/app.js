@@ -55,7 +55,7 @@ function drawRail() {
       el('span', { textContent: level.label, style: 'flex:1' }),
       el('span', { className: 'scale', textContent: metres(level.scale) }),
     );
-    button.onclick = () => { current = level; draw(); };
+    button.onclick = () => goTo(level);
     list.append(el('li', {}, button));
   }
 }
@@ -71,31 +71,54 @@ function drawStage() {
   // The membrane gets its own view: an oscilloscope, not rings.
   if (current.name === 'membrane') { drawScope(svg); return; }
 
-  // Nested rings, one per level down to the one you are on.
+  // Nested rings, one per level down to the one you are on. Clicking a ring
+  // zooms out to it; clicking something inside zooms in. There is no page to
+  // go to: the stage is the navigation.
   path.forEach((level, i) => {
     const r = 240 - i * Math.min(26, 170 / Math.max(1, n - 1));
     const here = level === current;
-    svg.append(ns('circle', {
+    const ring = ns('g', { class: here ? 'ring here' : 'ring' });
+    ring.append(ns('circle', {
       cx: 450, cy: 250, r,
       fill: here ? 'var(--accent-bg)' : 'none',
       stroke: here ? 'var(--accent)' : 'var(--line)',
       'stroke-width': here ? 2.5 : 1.5,
     }));
-    svg.append(ns('text', {
+    ring.append(ns('text', {
       x: 450, y: 250 - r + 18, 'text-anchor': 'middle', 'font-size': 13,
       fill: here ? 'var(--ink)' : 'var(--mute)',
     }, level.label));
+    if (!here) {
+      ring.style.cursor = 'zoom-out';
+      ring.onpointerdown = () => goTo(level);
+      ring.append(title(ring, 'Zoom out to ' + level.label));
+    }
+    svg.append(ring);
   });
 
-  // What is happening here, in one mark per child.
+  // What is inside, one mark each. Clicking one zooms in.
   current.children.forEach((child, i, all) => {
-    void 0;
     const angle = (i / all.length) * Math.PI * 2 - Math.PI / 2;
     const spread = Math.max(60, 240 - Math.min(26, 170 / Math.max(1, path.length - 1)) * (path.length - 1) - 50);
     const x = 450 + Math.cos(angle) * spread, y = 250 + Math.sin(angle) * spread;
-    svg.append(ns('circle', { cx: x, cy: y, r: 34, fill: 'var(--panel)', stroke: 'var(--line)' }));
-    svg.append(ns('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 12, fill: 'var(--body)' }, child.label));
+    const mark = ns('g', { class: 'child' });
+    mark.style.cursor = 'zoom-in';
+    mark.onpointerdown = () => goTo(child);
+    mark.append(ns('circle', {
+      cx: x, cy: y, r: 34,
+      fill: 'var(--panel)',
+      stroke: child.status === 'locked' ? 'var(--locked)' : 'var(--line)',
+      'stroke-dasharray': child.status === 'locked' ? '4 3' : '',
+    }));
+    mark.append(ns('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 12, fill: 'var(--body)' }, child.label));
+    mark.append(ns('text', { x, y: y + 50, 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--mute)' },
+      metres(child.scale)));
+    mark.append(title(mark, 'Zoom in to ' + child.label));
+    svg.append(mark);
   });
+
+  svg.append(ns('text', { x: 24, y: 500, 'font-size': 11, fill: 'var(--mute)' },
+    'across ' + metres(current.scale) + ' · scroll or use + and - to move between levels'));
 
   if (current.state.myelin !== undefined) {
     const w = 260 * current.state.myelin;
@@ -105,15 +128,12 @@ function drawStage() {
       'myelin ' + Math.round(current.state.myelin * 100) + '%'));
   }
   if (current.state.rate !== undefined) {
-    const points = [];
-    for (let i = 0; i <= 120; i++) {
-      const t = i / 120;
-      const spike = Math.max(0, 1 - Math.abs(((t * 6 + current.state.phase) % 1) - 0.5) * 8);
-      points.push((320 + t * 260) + ',' + (440 - spike * 40));
-    }
-    svg.append(ns('polyline', { points: points.join(' '), fill: 'none', stroke: '#F0E442', 'stroke-width': 2 }));
-    svg.append(ns('text', { x: 320, y: 470, 'font-size': 12, fill: 'var(--mute)' },
-      'firing ' + current.state.rate.toFixed(1) + ' per unit time'));
+    const rate = current.state.rate;
+    const w = 260 * Math.min(1, rate / 100);
+    svg.append(ns('rect', { x: 320, y: 465, width: 260, height: 10, rx: 5, fill: 'var(--hair)' }));
+    svg.append(ns('rect', { x: 320, y: 465, width: w, height: 10, rx: 5, fill: '#F0E442' }));
+    svg.append(ns('text', { x: 320, y: 458, 'font-size': 12, fill: 'var(--mute)' },
+      'firing ' + rate + ' per second · ' + (current.state.voltage ?? 0).toFixed(1) + ' mV'));
   }
 }
 
@@ -174,6 +194,17 @@ function drawScope(svg) {
     svg.append(ns({ tag: 'rect', x, y: 494, width: 200, height: 8, rx: 4, fill: 'var(--hair)' }));
     svg.append(ns({ tag: 'rect', x, y: 494, width: 200 * value, height: 8, rx: 4, fill: '#009E73' }));
   });
+}
+
+// An accessible tooltip for an SVG group.
+function title(parent, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+  node.textContent = text;
+  parent.setAttribute('role', 'button');
+  parent.setAttribute('tabindex', '0');
+  parent.setAttribute('aria-label', text);
+  parent.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); parent.onpointerdown(); } };
+  return node;
 }
 
 function ns(tag, attrs, text) {
@@ -249,10 +280,53 @@ function statusText(level) {
   return 'locked';
 }
 
+// -------------------------------------------------------------------- zoom
+function goTo(level) {
+  if (!level || level === current) return;
+  current = level;
+  draw();
+}
+
+function zoomIn() {
+  // Into whatever is inside, preferring something that still works.
+  const kids = current.children;
+  if (!kids.length) return;
+  goTo(kids.find((k) => k.status !== 'locked') || kids[0]);
+}
+
+function zoomOut() { goTo(current.parent); }
+
+$('#zoom-in').onclick = zoomIn;
+$('#zoom-out').onclick = zoomOut;
+
+let wheelReady = true;
+$('.stage').addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (!wheelReady) return;
+  wheelReady = false;
+  setTimeout(() => { wheelReady = true; }, 260);
+  if (e.deltaY < 0) zoomIn(); else zoomOut();
+}, { passive: false });
+
+addEventListener('keydown', (e) => {
+  if (e.target.matches('input, textarea')) return;
+  if (e.key === '+' || e.key === '=' || e.key === 'ArrowDown') { e.preventDefault(); zoomIn(); }
+  if (e.key === '-' || e.key === '_' || e.key === 'ArrowUp') { e.preventDefault(); zoomOut(); }
+});
+
 // ------------------------------------------------------------------- frame
 function draw() {
-  $('#path').innerHTML = current.path().map((l, i, a) =>
-    i === a.length - 1 ? '<b>' + l.label + '</b>' : l.label).join(' › ');
+  const crumbs = $('#path');
+  crumbs.replaceChildren();
+  current.path().forEach((level, i, all) => {
+    if (i) crumbs.append(document.createTextNode(' › '));
+    if (level === current) { crumbs.append(el('b', { textContent: level.label })); return; }
+    const link = el('button', { type: 'button', className: 'crumb', textContent: level.label });
+    link.onclick = () => goTo(level);
+    crumbs.append(link);
+  });
+  $('#zoom-in').disabled = current.children.length === 0;
+  $('#zoom-out').disabled = !current.parent;
   drawRail();
   drawStage();
   drawInspector();
