@@ -5,8 +5,18 @@ import { Engine } from '../engine/engine.js';
 import { pack } from '../packs/neuron/pack.js';
 
 const engine = new Engine(pack.build());
-let current = engine.root.find('brain');
+let current = engine.root.find('membrane');
 let playing = true;
+
+// The voltage trace belongs to the page, not to the simulation: it is what a
+// person watching the oscilloscope has seen, nothing the maths depends on.
+const TRACE = 600;
+const trace = [];
+function sampleTrace() {
+  const m = engine.root.find('membrane');
+  trace.push({ V: m.state.V, t: m.state.t });
+  if (trace.length > TRACE) trace.shift();
+}
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, props = {}, kids = []) => {
@@ -58,6 +68,9 @@ function drawStage() {
   svg.replaceChildren();
   svg.setAttribute('viewBox', '0 0 900 520');
 
+  // The membrane gets its own view: an oscilloscope, not rings.
+  if (current.name === 'membrane') { drawScope(svg); return; }
+
   // Nested rings, one per level down to the one you are on.
   path.forEach((level, i) => {
     const r = 240 - i * Math.min(26, 170 / Math.max(1, n - 1));
@@ -104,9 +117,69 @@ function drawStage() {
   }
 }
 
+// The membrane, drawn the way a lesson draws it: voltage against time, with
+// the thresholds marked, and what each part of the membrane is doing.
+function drawScope(svg) {
+  const s = current.state;
+  const left = 112, right = 862, top = 40, bottom = 300;
+  const vToY = (v) => bottom - ((v + 90) / 150) * (bottom - top);   // -90..60 mV
+
+  for (const [v, label] of [[60, '+60'], [0, '0'], [-55, '-55 threshold'], [-70, '-70 rest'], [-90, '-90']]) {
+    const y = vToY(v);
+    svg.append(ns({ tag: 'line', x1: left, y1: y, x2: right, y2: y,
+      stroke: v === 0 ? 'var(--line)' : 'var(--hair)', 'stroke-dasharray': v === 0 ? '' : '3 4' }));
+    svg.append(ns({ tag: 'text', x: left - 8, y: y + 4, 'text-anchor': 'end',
+      'font-size': 11, fill: 'var(--mute)' }, label));
+  }
+
+  if (trace.length > 1) {
+    const step = (right - left) / (TRACE - 1);
+    const points = trace.map((p, i) => (left + i * step).toFixed(1) + ',' + vToY(p.V).toFixed(1));
+    svg.append(ns({ tag: 'polyline', points: points.join(' '), fill: 'none',
+      stroke: '#F0E442', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  }
+
+  svg.append(ns({ tag: 'text', x: left, y: 24, 'font-size': 12, fill: 'var(--mute)' },
+    'membrane potential · ' + s.V.toFixed(1) + ' mV · ' + s.rate + ' spikes/s · ' + s.spikes + ' in all'));
+
+  // What each part of the membrane is carrying right now, outward to the right.
+  const parts = Object.entries(s.currents);
+  const span = Math.max(20, ...parts.map(([, I]) => Math.abs(I)));
+  const mid = 450;
+  parts.forEach(([part, I], i) => {
+    const y = 352 + i * 20;
+    const w = (Math.abs(I) / span) * 170;
+    svg.append(ns({ tag: 'text', x: mid - 185, y: y + 4, 'text-anchor': 'end',
+      'font-size': 12, fill: 'var(--body)' }, part));
+    svg.append(ns({ tag: 'rect', x: I > 0 ? mid : mid - w, y: y - 7, width: w, height: 14, rx: 3,
+      fill: I > 0 ? '#56B4E9' : '#E69F00' }));
+    svg.append(ns({ tag: 'text', x: mid + 190, y: y + 4, 'font-size': 11, fill: 'var(--mute)' },
+      I.toFixed(1)));
+  });
+  if (parts.length) {
+    svg.append(ns({ tag: 'line', x1: mid, y1: 340, x2: mid, y2: 352 + parts.length * 20 - 12,
+      stroke: 'var(--line)' }));
+    svg.append(ns({ tag: 'text', x: mid - 185, y: 336, 'text-anchor': 'end',
+      'font-size': 11, fill: 'var(--mute)' }, 'in (depolarising)'));
+    svg.append(ns({ tag: 'text', x: mid + 10, y: 336, 'font-size': 11, fill: 'var(--mute)' },
+      'out (repolarising)'));
+  }
+
+  // Where the gates are.
+  const gates = [['m, Na+ activation', s.m], ['h, Na+ inactivation', s.h], ['n, K+ activation', s.n]];
+  gates.forEach(([label, value], i) => {
+    const x = 112 + i * 250;
+    svg.append(ns({ tag: 'text', x, y: 488, 'font-size': 11, fill: 'var(--mute)' },
+      label + ' ' + value.toFixed(2)));
+    svg.append(ns({ tag: 'rect', x, y: 494, width: 200, height: 8, rx: 4, fill: 'var(--hair)' }));
+    svg.append(ns({ tag: 'rect', x, y: 494, width: 200 * value, height: 8, rx: 4, fill: '#009E73' }));
+  });
+}
+
 function ns(tag, attrs, text) {
+  if (typeof tag === 'object') { text = attrs; ({ tag, ...attrs } = tag); }
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) if (v !== '') node.setAttribute(k, v);
   if (text) node.textContent = text;
   return node;
 }
@@ -185,11 +258,16 @@ function draw() {
   drawInspector();
 }
 
+// A spike lasts about two milliseconds, so the clock runs slowly enough to
+// watch. The slider says how slowly.
+function speed() { return 1 / Number($('#speed').value || 1); }
+$('#speed').oninput = () => { $('#speed-text').textContent = $('#speed').value + 'x'; };
+
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (playing) { engine.step(dt); drawStage(); $('#clock').textContent = engine.time.toFixed(1) + ' s'; }
+  if (playing) { engine.step(dt * speed()); sampleTrace(); drawStage(); $('#clock').textContent = clockText(); }
   requestAnimationFrame(frame);
 }
 
@@ -203,7 +281,17 @@ $('#theme').onclick = () => {
   $('#theme').textContent = document.documentElement.classList.contains('light') ? '☾' : '☀';
 };
 
-$('#rewind').onclick = () => { engine.rewind(30); drawStage(); $('#clock').textContent = engine.time.toFixed(1) + ' s'; };
+function clockText() {
+  const ms = engine.time * 1000;
+  return ms < 1000 ? ms.toFixed(1) + ' ms' : engine.time.toFixed(2) + ' s';
+}
+
+$('#rewind').onclick = () => {
+  engine.rewind(30);
+  trace.length = Math.max(0, trace.length - 30);
+  drawStage();
+  $('#clock').textContent = clockText();
+};
 $('#save').onclick = () => {
   const text = JSON.stringify(Object.assign(engine.save(), { pack: pack.id }), null, 2);
   navigator.clipboard?.writeText(text).then(

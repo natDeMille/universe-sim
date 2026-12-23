@@ -26,6 +26,10 @@ const CONVERSIONS = {
   mV:  { si: 'V', to: (v) => v / 1e3, from: (v) => v * 1e3 },
   V:   { si: 'V', to: (v) => v, from: (v) => v },
   mM:  { si: 'mM', to: (v) => v, from: (v) => v },
+  Hz:  { si: 'Hz', to: (v) => v, from: (v) => v },
+  'm/s': { si: 'm/s', to: (v) => v, from: (v) => v },
+  // Current per unit area, as a membrane is always measured.
+  'uA/cm2': { si: 'uA/cm2', to: (v) => v, from: (v) => v },
   '':  { si: '', to: (v) => v, from: (v) => v },   // a plain number
 };
 
@@ -100,9 +104,13 @@ export class Level {
   // conditions: Quantity values set here; they override inherited ones
   // requires:   names this level needs from above to work at all
   // summarise:  (level) => object, what the level above sees
+  // before/after: run around the laws on every substep. A law can be switched
+  //             off, so anything that must always happen (adding up what the
+  //             laws did, moving the state forward) belongs here, not in a law.
   constructor({ name, label, scale, timestep = Infinity, laws = [], conditions = {},
-                requires = [], state = {}, summarise = null, draw = null }) {
-    Object.assign(this, { name, label, scale, timestep, laws, requires, state, draw });
+                requires = [], state = {}, summarise = null, draw = null,
+                before = null, after = null }) {
+    Object.assign(this, { name, label, scale, timestep, laws, requires, state, draw, before, after });
     this.conditions = {};
     for (const [key, value] of Object.entries(conditions)) this.conditions[key] = asQuantity(value);
     this.summarise = summarise || (() => ({}));
@@ -235,7 +243,9 @@ export class Engine {
         time: this.time,
       };
       for (let i = 0; i < substeps; i++) {
+        if (level.before) level.before(level, sub, context);
         for (const law of level.laws) if (law.enabled && law.step) law.step(level, sub, context);
+        if (level.after) level.after(level, sub, context);
       }
     }
     for (const child of level.children) this.stepLevel(child, dt);

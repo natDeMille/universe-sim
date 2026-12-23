@@ -1,65 +1,191 @@
-// The neuron pack. Step 3 replaces the placeholder maths with NeuroSim's;
-// the shape of the file stays as it is.
+// The neuron pack: NEUR 2201's living neuron, built on the engine.
 //
 // A pack exports build(), which returns the root Level. Nothing in the engine
-// knows what any of these names mean.
+// knows what any of these names mean, so another teacher's pack is this file
+// with different words in it.
+//
+// The membrane maths is NeuroSim's, unchanged; see membrane.js.
 
 import { Level, Law, q } from '../../engine/engine.js';
+import * as mem from './membrane.js';
 
-const thermodynamics = new Law({
-  name: 'thermodynamics',
-  label: 'Thermodynamics',
-  provides: ['temperature', 'heat'],
-});
+const Z = (ion) => mem.Z[ion];
 
-const electromagnetism = new Law({
-  name: 'electromagnetism',
-  label: 'Electromagnetism',
-  provides: ['charge', 'voltage'],
-});
+// Before the laws run: work out where each ion would like to sit, and start
+// the tally of currents from nothing.
+function beforeMembrane(level, dt, { conditions }) {
+  const s = level.state;
+  for (const ion of ['Na', 'K', 'Cl', 'Ca']) {
+    s.E[ion] = mem.nernst(ion, s.cout[ion], s.cin[ion], conditions.temperature);
+  }
+  s.currents = {};
+  s.ionFlux = {};
+  s.prevV = s.V;
+}
 
-// Placeholder until step 3. Myelin grows toward what the available iron
-// supports, and only in the temperature range where the cells work.
-const myelination = new Law({
-  name: 'myelination',
-  label: 'Myelination',
-  requires: ['temperature', 'iron'],
-  step(level, dt, { conditions }) {
-    const celsius = conditions.temperature - 273.15;
-    const target = Math.min(1, conditions.iron / 50);
-    const rate = 0.6 * (celsius > 30 && celsius < 42 ? 1 : 0.2);
-    level.state.myelin += (target - level.state.myelin) * rate * dt;
-  },
-});
+// After the laws: add up whatever ran, move the voltage, move the ions, and
+// notice a spike. This happens however many laws are switched off.
+function afterMembrane(level, dt, { conditions }) {
+  const ms = dt * 1000;
+  const s = level.state;
 
-// Placeholder until step 3. Signals travel faster with more myelin, and the
-// brain's firing rate is read back from what the neuron below reported.
-const conduction = new Law({
-  name: 'conduction',
-  label: 'Conduction',
-  requires: ['temperature'],
-  step(level, dt, { below }) {
-    level.state.speed = 2 + 100 * level.state.myelin;
-    level.state.firing = below.neuron?.rate ?? 0;
-  },
-});
+  let total = 0;
+  for (const part in s.currents) total += s.currents[part];
+  total -= conditions.stim || 0;                       // the electrode
 
-// Placeholder until step 3, where the Hodgkin-Huxley equations go.
-const excitability = new Law({
-  name: 'excitability',
-  label: 'Membrane excitability',
-  requires: ['voltage', 'temperature'],
-  step(level, dt, { conditions }) {
-    const speedUp = 1 + 1.4 * (level.parent?.state.myelin ?? 0);
-    level.state.rate = Math.max(0, conditions.drive * speedUp * 0.1);
-    level.state.phase = (level.state.phase + dt * level.state.rate) % 1;
-  },
-});
+  s.V = mem.clamp(s.V - (total * ms) / mem.CM, -140, 80);
+
+  for (const ion in s.ionFlux) {
+    const I = s.ionFlux[ion];
+    s.cin[ion] += (-I / Z(ion)) * mem.K_CONC * ms;
+    if (ion === 'K') s.cout.K += I * mem.K_OUT * ms;
+  }
+  // The bath holds the outside roughly steady; the inside has potassium to spare.
+  s.cout.K += ((mem.CONC_OUT.K - s.cout.K) / 40) * ms;
+  for (const ion of ['Na', 'Cl', 'Ca']) {
+    s.cout[ion] += ((mem.CONC_OUT[ion] - s.cout[ion]) / 3000) * ms;
+  }
+  for (const ion in s.cin) s.cin[ion] = Math.max(s.cin[ion], 1e-6);
+
+  s.t += ms;
+  const since = s.spikeTimes.length ? s.t - s.spikeTimes[s.spikeTimes.length - 1] : Infinity;
+  if (s.prevV < 0 && s.V >= 0 && since > 2) {
+    s.spikes += 1;
+    s.spikeTimes.push(s.t);
+  }
+  while (s.spikeTimes.length && s.t - s.spikeTimes[0] > 1000) s.spikeTimes.shift();
+  s.rate = s.spikeTimes.length;                        // spikes in the last second
+}
+
+// Every law is made fresh for each universe, so two universes open side by
+// side can disagree about which laws are switched on.
+function makeLaws() {
+  return {
+    thermodynamics: new Law({
+      name: 'thermodynamics',
+      label: 'Thermodynamics',
+      provides: ['temperature', 'heat'],
+    }),
+
+    electromagnetism: new Law({
+      name: 'electromagnetism',
+      label: 'Electromagnetism',
+      provides: ['charge', 'voltage'],
+    }),
+
+    diffusion: new Law({
+      name: 'diffusion',
+      label: 'Diffusion',
+      requires: ['temperature'],
+      provides: ['concentration-gradients'],
+    }),
+
+    // --- the membrane. Each law is one part of it, and each can be switched
+    // off: no Nav is what tetrodotoxin does, no pump is what ouabain does.
+    sodiumPump: new Law({
+      name: 'sodium-pump',
+      label: 'Na+/K+ pump',
+      requires: ['concentration-gradients'],
+      provides: ['ion-gradients'],
+      step(level, dt) {
+        const ms = dt * 1000;
+        const s = level.state;
+        const n15 = Math.pow(s.cin.Na, 1.5);
+        const ip = mem.PUMP_MAX * (n15 / (n15 + 31.6228)) * (s.cout.K / (s.cout.K + 1.5));
+        s.currents['Na+/K+ pump'] = (s.currents['Na+/K+ pump'] || 0) + ip;
+        s.cin.Na += -3 * ip * mem.K_CONC * ms;
+        s.cin.K += 2 * ip * mem.K_CONC * ms;
+        s.cout.K -= 2 * ip * mem.K_OUT * ms;
+      },
+    }),
+
+    leak: new Law({
+      name: 'leak',
+      label: 'Leak channels',
+      requires: ['ion-gradients'],
+      step(level) {
+        for (const ion in mem.G_LEAK) {
+          mem.conduct(level.state, 'Leak ' + ion, mem.G_LEAK[ion], { [ion]: 1 });
+        }
+      },
+    }),
+
+    sodiumChannel: new Law({
+      name: 'sodium-channel',
+      label: 'Nav (voltage-gated Na+)',
+      requires: ['ion-gradients', 'voltage'],
+      step(level, dt, { conditions }) {
+        const ms = dt * 1000 * mem.q10(conditions.temperature - 273.15);
+        const s = level.state;
+        s.m = mem.gateStep(s.m, mem.aM(s.V), mem.bM(s.V), ms);
+        s.h = mem.gateStep(s.h, mem.aH(s.V), mem.bH(s.V), ms);
+        mem.conduct(s, 'Nav', mem.G_NA * s.m ** 3 * s.h, { Na: 1 });
+      },
+    }),
+
+    potassiumChannel: new Law({
+      name: 'potassium-channel',
+      label: 'Kv (voltage-gated K+)',
+      requires: ['ion-gradients', 'voltage'],
+      step(level, dt, { conditions }) {
+        const ms = dt * 1000 * mem.q10(conditions.temperature - 273.15);
+        const s = level.state;
+        s.n = mem.gateStep(s.n, mem.aN(s.V), mem.bN(s.V), ms);
+        mem.conduct(s, 'Kv', mem.G_K * s.n ** 4, { K: 1 });
+      },
+    }),
+
+    // --- above the cell
+    // Myelin thickens where there is iron to build it with and activity asking
+    // for it, and only at a temperature the cells can work at. The rate is
+    // sped up for teaching: real myelination takes days, not seconds.
+    myelination: new Law({
+      name: 'myelination',
+      label: 'Myelination',
+      requires: ['temperature', 'iron'],
+      step(level, dt, { conditions, below }) {
+        const celsius = conditions.temperature - 273.15;
+        const supply = Math.min(1, conditions.iron / 50);
+        const activity = Math.min(1, (below.neuron?.rate ?? 0) / 40);
+        const target = supply * (0.35 + 0.65 * activity);
+        const rate = 0.25 * (celsius > 30 && celsius < 42 ? 1 : 0.15);
+        level.state.myelin += (target - level.state.myelin) * rate * dt;
+      },
+    }),
+
+    // A myelinated axon carries the signal faster: about 1 m/s bare, up to
+    // about 100 m/s with thick myelin.
+    conduction: new Law({
+      name: 'conduction',
+      label: 'Conduction',
+      requires: ['temperature'],
+      step(level, dt, { below }) {
+        level.state.myelin = mem.clamp(level.state.myelin, 0, 1);
+        level.state.speed = 1 + 99 * level.state.myelin;
+        level.state.firing = below.neuron?.rate ?? 0;
+      },
+    }),
+
+    // The neuron is the membrane seen from one step out: it fires at whatever
+    // rate the channels produced.
+    firing: new Law({
+      name: 'firing',
+      label: 'Action potentials',
+      requires: ['voltage'],
+      step(level, dt, { below }) {
+        level.state.rate = below.membrane?.rate ?? 0;
+        level.state.voltage = below.membrane?.V ?? 0;
+      },
+    }),
+  };
+}
 
 export function build() {
+  const law = makeLaws();
+
   const universe = new Level({
     name: 'universe', label: 'Universe', scale: 8.8e26,
-    laws: [thermodynamics, electromagnetism],
+    laws: [law.thermodynamics, law.electromagnetism, law.diffusion],
     conditions: {
       temperature: q(2.7, 'K', { min: 0, max: 400, label: 'Background temperature' }),
     },
@@ -78,16 +204,14 @@ export function build() {
       temperature: q(37, 'C', { min: 20, max: 45, label: 'Body temperature' }),
       iron: q(25, '', { min: 0, max: 100, label: 'Iron available' }),
     },
-    summarise: (l) => ({}),
   }));
 
   const brain = body.add(new Level({
     name: 'brain', label: 'Brain', scale: 0.15,
     requires: ['temperature', 'iron'],
     timestep: 0.05,
-    conditions: { drive: q(10, '', { min: 0, max: 60, label: 'Input drive' }) },
     state: { myelin: 0.3, speed: 0, firing: 0 },
-    laws: [myelination, conduction],
+    laws: [law.myelination, law.conduction],
     summarise: (l) => ({ myelin: l.state.myelin, speed: l.state.speed }),
   }));
 
@@ -95,21 +219,31 @@ export function build() {
     name: 'neuron', label: 'Neuron', scale: 2e-5,
     requires: ['voltage', 'temperature'],
     timestep: 0.001,
-    state: { rate: 0, phase: 0 },
-    laws: [excitability],
-    summarise: (l) => ({ rate: l.state.rate }),
+    state: { rate: 0, voltage: -70 },
+    laws: [law.firing],
+    summarise: (l) => ({ rate: l.state.rate, voltage: l.state.voltage }),
   }));
 
   const membrane = neuron.add(new Level({
     name: 'membrane', label: 'Membrane', scale: 1e-7,
-    requires: ['voltage'],
-    timestep: 2.5e-5,          // the step NeuroSim uses for the channel maths
+    requires: ['voltage', 'temperature', 'concentration-gradients'],
+    timestep: 2.5e-5,            // 0.025 ms, the step NeuroSim uses
+    conditions: {
+      stim: q(0, 'uA/cm2', { min: -20, max: 40, label: 'Electrode current' }),
+    },
+    state: mem.restingMembrane(),
+    laws: [law.sodiumPump, law.leak, law.sodiumChannel, law.potassiumChannel],
+    before: beforeMembrane,
+    after: afterMembrane,
+    summarise: (l) => ({ V: l.state.V, rate: l.state.rate, spikes: l.state.spikes }),
   }));
 
   membrane.add(new Level({
-    name: 'protein', label: 'Protein', scale: 5e-9,
-    requires: ['temperature'],
+    name: 'protein', label: 'Channel protein', scale: 5e-9,
+    requires: ['temperature', 'ion-gradients'],
     timestep: 2.5e-5,
+    state: { open: 0 },
+    summarise: (l) => ({ open: l.state.open }),
   }));
 
   return universe;

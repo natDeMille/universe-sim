@@ -43,3 +43,19 @@ this law and see which levels survive" works.
 4. The workspace: zoom, selection, the inspector
 5. One cross-level chain, demonstrated end to end
 6. Three lessons on top
+
+## Tests
+
+    node engine/engine.test.mjs      # the engine: units, locking, substeps, save, rewind
+    node packs/neuron/pack.test.mjs  # the neuron: resting potential, spikes, TTX, the iron chain
+
+No libraries, no install. They print what passed and exit non-zero on a failure.
+
+## Where the science comes from
+
+`packs/neuron/membrane.js` is NeuroSim's membrane maths, unchanged: the
+Hodgkin-Huxley gating equations, the Nernst equation, leak conductances and
+the Na+/K+ pump, in mV, ms, mS/cm^2 and mM. Two things were added: gating
+rates scale with temperature (Q10 = 3, referenced to 37 C, so at 37 C the
+numbers are NeuroSim's exactly), and myelination is sped up for teaching,
+since the real thing takes days.
