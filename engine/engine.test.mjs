@@ -1,0 +1,300 @@
+// Tests for the engine. Run them with:  node engine/engine.test.mjs
+// They use no libraries, so there is nothing to install.
+
+import { Engine, Level, Law, Quantity, q, makeRandom } from './engine.js';
+
+let passed = 0, failed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ok   ' + name); }
+  catch (e) { failed++; console.log('  FAIL ' + name + '\n       ' + e.message); }
+}
+function eq(a, b, msg = '') {
+  const same = JSON.stringify(a) === JSON.stringify(b);
+  if (!same) throw new Error((msg ? msg + ': ' : '') + 'expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a));
+}
+function close(a, b, tol = 1e-6, msg = '') {
+  if (Math.abs(a - b) > tol) throw new Error((msg ? msg + ': ' : '') + a + ' is not within ' + tol + ' of ' + b);
+}
+function throws(fn, msg = '') {
+  try { fn(); } catch { return; }
+  throw new Error((msg ? msg + ': ' : '') + 'expected it to throw');
+}
+
+// A small universe used by most of the tests.
+function build() {
+  const thermo = new Law({ name: 'thermo', label: 'Thermodynamics', provides: ['temperature'] });
+  const em = new Law({ name: 'em', label: 'Electromagnetism', provides: ['voltage'] });
+
+  const grow = new Law({
+    name: 'grow', label: 'Growth', requires: ['iron'],
+    step: (level, dt, c) => { level.state.size += c.conditions.iron * dt; },
+  });
+
+  // Needs a fine step: it would overshoot badly at one step per second.
+  const fast = new Law({
+    name: 'fast', label: 'Fast relaxation', requires: ['voltage'],
+    step: (level, dt) => { level.state.v += (1 - level.state.v) * 20 * dt; },
+  });
+
+  const universe = new Level({
+    name: 'universe', label: 'Universe', scale: 1e26,
+    laws: [thermo, em],
+    conditions: { temperature: q(2.7, 'K'), iron: q(0, '') },
+  });
+  const body = universe.add(new Level({
+    name: 'body', label: 'Body', scale: 1.7, requires: ['temperature'],
+    conditions: { temperature: q(37, 'C'), iron: q(10, '') },
+    state: { size: 0 }, laws: [grow],
+    summarise: (l) => ({ size: l.state.size }),
+  }));
+  const cell = body.add(new Level({
+    name: 'cell', label: 'Cell', scale: 2e-5, requires: ['voltage'],
+    timestep: 0.001, state: { v: 0 }, laws: [fast],
+    summarise: (l) => ({ v: l.state.v }),
+  }));
+  return { universe, body, cell, thermo, em, grow, fast };
+}
+
+console.log('\nunits');
+test('a plain number is a unitless quantity', () => {
+  const level = new Level({ name: 'x', label: 'X', scale: 1, conditions: { n: 5 } });
+  eq(level.conditions.n.unit, '');
+  eq(level.conditions.n.si, 5);
+});
+test('Celsius becomes kelvin in SI', () => close(q(37, 'C').si, 310.15));
+test('a quantity reads in another unit of the same kind', () => {
+  close(q(37, 'C').in('K'), 310.15);
+  close(q(500, 'ms').in('s'), 0.5);
+});
+test('reading across kinds is refused', () => throws(() => q(37, 'C').in('m')));
+test('an unknown unit is refused', () => throws(() => q(1, 'furlong')));
+test('a condition clamps to its range', () => {
+  const t = q(37, 'C', { min: 0, max: 45 });
+  eq(t.withValue(99).value, 45);
+  eq(t.withValue(-10).value, 0);
+});
+
+console.log('\nconditions');
+test('conditions fall to levels below', () => {
+  const { cell } = build();
+  eq(cell.effectiveConditions().iron.value, 10, 'cell inherits iron from body');
+});
+test('a level overrides what reaches it', () => {
+  const { universe, body } = build();
+  close(universe.conditionValues().temperature, 2.7);
+  close(body.conditionValues().temperature, 310.15, 1e-6, 'body is 37 C in kelvin');
+});
+test('setting a condition reaches the levels below', () => {
+  const { universe, cell } = build();
+  const e = new Engine(universe);
+  e.set('body', 'iron', 42);
+  eq(cell.conditionValues().iron, 42);
+});
+test('setting an unknown condition is refused', () => {
+  const { universe } = build();
+  const e = new Engine(universe);
+  throws(() => e.set('body', 'nonsense', 1));
+});
+
+console.log('\nthe dependency check');
+test('a level with what it needs works', () => {
+  const { universe } = build();
+  const e = new Engine(universe);
+  eq([universe.status, universe.children[0].status], ['ok', 'ok']);
+});
+test('switching a law off locks the levels that required it', () => {
+  const { universe, cell } = build();
+  const e = new Engine(universe);
+  e.setLaw('em', false);
+  eq(cell.status, 'locked');
+  eq(cell.missing, ['voltage']);
+});
+test('a law short of something leaves its level at risk, not locked', () => {
+  const sun = new Law({ name: 'sun', label: 'Sun', provides: ['light'] });
+  const photo = new Law({ name: 'photo', label: 'Photosynthesis', requires: ['light'], step: () => {} });
+  const root = new Level({ name: 'root', label: 'Root', scale: 1, laws: [sun] });
+  const plant = root.add(new Level({ name: 'plant', label: 'Plant', scale: 1, laws: [photo] }));
+  const e = new Engine(root);
+  eq(plant.status, 'ok');
+  e.setLaw('sun', false);
+  eq(plant.status, 'at-risk', 'the level still exists, it just cannot do that one thing');
+});
+test('everything under a locked level is locked too', () => {
+  const { universe, cell } = build();
+  const deeper = cell.add(new Level({ name: 'deeper', label: 'Deeper', scale: 1e-9 }));
+  const e = new Engine(universe);
+  e.setLaw('em', false);
+  eq(deeper.status, 'locked');
+});
+test('a locked level does not run', () => {
+  const { universe, cell } = build();
+  const e = new Engine(universe);
+  e.setLaw('em', false);
+  e.step(1);
+  eq(cell.state.v, 0, 'nothing happened at the locked level');
+});
+test('switching a law back on unlocks', () => {
+  const { universe, cell } = build();
+  const e = new Engine(universe);
+  e.setLaw('em', false);
+  e.setLaw('em', true);
+  eq(cell.status, 'ok');
+});
+
+console.log('\nstepping');
+test('a law changes its level', () => {
+  const { universe, body } = build();
+  const e = new Engine(universe);
+  e.step(1);
+  close(body.state.size, 10);
+});
+test('a fine level takes many small steps in one frame', () => {
+  const { universe, cell } = build();
+  const e = new Engine(universe);
+  e.step(0.1);                       // 100 substeps at 0.001 s
+  const exact = 1 - Math.exp(-20 * 0.1);
+  if (Math.abs(cell.state.v - exact) > 0.02) {
+    throw new Error('substepping is off: got ' + cell.state.v.toFixed(4) + ', exact ' + exact.toFixed(4));
+  }
+});
+test('one coarse step would have been wrong', () => {
+  const { universe, cell } = build();
+  cell.timestep = Infinity;
+  const e = new Engine(universe);
+  e.step(0.1);
+  const exact = 1 - Math.exp(-20 * 0.1);
+  if (Math.abs(cell.state.v - exact) < 0.02) throw new Error('expected the coarse step to be visibly wrong');
+});
+test('the finest step in a branch is reported', () => {
+  const { universe } = build();
+  close(universe.finestStep(), 0.001);
+});
+
+console.log('\nsummaries rising');
+test('a summary is filled after a step', () => {
+  const { universe, body } = build();
+  const e = new Engine(universe);
+  e.step(1);
+  close(body.summary.size, 10);
+});
+test('a level above can read what happened below', () => {
+  const seen = [];
+  const watch = new Law({
+    name: 'watch', label: 'Watch', step: (level, dt, c) => { seen.push(c.below.cell?.v ?? null); },
+  });
+  const { universe, body } = build();
+  body.laws.push(watch);
+  const e = new Engine(universe);
+  e.step(0.1); e.step(0.1);
+  if (!(seen[1] > 0)) throw new Error('the level above never saw the cell: ' + JSON.stringify(seen));
+});
+
+console.log('\nreach');
+test('affected lists the level and everything under it', () => {
+  const { universe } = build();
+  const e = new Engine(universe);
+  eq(e.affected('body').map((l) => l.name), ['body', 'cell']);
+});
+
+console.log('\nseeded randomness');
+test('the same seed gives the same run', () => {
+  const a = makeRandom(7), b = makeRandom(7);
+  eq([a(), a(), a()], [b(), b(), b()]);
+});
+test('a different seed gives a different run', () => {
+  const a = makeRandom(7), b = makeRandom(8);
+  if (a() === b()) throw new Error('two seeds gave the same first number');
+});
+test('a law draws from the engine seed', () => {
+  const noisy = new Law({ name: 'noisy', label: 'Noisy', step: (l, dt, c) => { l.state.n = c.random(); } });
+  const run = (seed) => {
+    const root = new Level({ name: 'r', label: 'R', scale: 1, laws: [noisy], state: {} });
+    const e = new Engine(root, { seed });
+    e.step(1); e.step(1);
+    return root.state.n;
+  };
+  eq(run(3), run(3));
+});
+
+console.log('\nsaving and loading');
+test('a save holds what the person changed', () => {
+  const { universe } = build();
+  const e = new Engine(universe, { seed: 5 });
+  e.set('body', 'iron', 42);
+  e.setLaw('em', false);
+  const saved = e.save();
+  eq(saved.format, 'universe-sim/1');
+  eq(saved.conditions.body.iron.value, 42);
+  eq(saved.laws.em, false);
+  eq(saved.seed, 5);
+});
+test('loading puts a universe back as it was', () => {
+  const first = build();
+  const a = new Engine(first.universe, { seed: 5 });
+  a.set('body', 'iron', 42);
+  a.setLaw('em', false);
+  a.step(1);
+  const saved = JSON.parse(JSON.stringify(a.save()));
+
+  const second = build();
+  const b = new Engine(second.universe);
+  b.load(saved);
+  eq(second.body.conditions.iron.value, 42);
+  eq(second.cell.status, 'locked');
+  close(b.time, saved.time);
+});
+test('a save survives a round trip through JSON', () => {
+  const { universe } = build();
+  const e = new Engine(universe);
+  e.set('body', 'temperature', 40);
+  const text = JSON.stringify(e.save());
+  const other = build();
+  new Engine(other.universe).load(JSON.parse(text));
+  eq(other.body.conditions.temperature.unit, 'C', 'the unit came back with the value');
+  close(other.body.conditionValues().temperature, 313.15);
+});
+test('a file in another format is refused', () => {
+  const { universe } = build();
+  const e = new Engine(universe);
+  throws(() => e.load({ format: 'something-else' }));
+});
+
+console.log('\nrewind');
+test('rewinding puts the state back', () => {
+  const { universe, body } = build();
+  const e = new Engine(universe);
+  e.step(1); e.step(1); e.step(1);
+  close(body.state.size, 30);
+  e.rewind(2);
+  close(body.state.size, 10);
+  close(e.time, 1);
+});
+test('rewinding past the start stops rather than breaking', () => {
+  const { universe } = build();
+  const e = new Engine(universe);
+  e.step(1);
+  eq(e.rewind(50), false);
+});
+test('history does not grow without limit', () => {
+  const { universe } = build();
+  const e = new Engine(universe, { history: 10 });
+  for (let i = 0; i < 50; i++) e.step(0.1);
+  eq(e.history.length, 10);
+});
+
+console.log('\nevents');
+test('listeners hear about changes', () => {
+  const { universe } = build();
+  const e = new Engine(universe);
+  const heard = [];
+  e.on((event) => heard.push(event));
+  e.set('body', 'iron', 1);
+  e.step(0.1);
+  e.setLaw('em', false);
+  if (!heard.includes('conditions') || !heard.includes('stepped') || !heard.includes('laws')) {
+    throw new Error('missed an event: ' + heard.join(', '));
+  }
+});
+
+console.log('\n' + passed + ' passed, ' + failed + ' failed\n');
+process.exit(failed ? 1 : 0);

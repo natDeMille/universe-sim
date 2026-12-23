@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Universe sim</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<header>
+  <span class="name">Universe sim</span>
+  <span class="note" id="pack-title"></span>
+  <nav class="path" id="path" aria-label="Where you are"></nav>
+  <span class="spacer"></span>
+  <button class="btn icon" id="theme" aria-label="Light or dark">☀</button>
+</header>
+
+<main class="layout">
+  <aside class="rail">
+    <div class="card">
+      <div class="label">Levels</div>
+      <ul class="levels" id="levels"></ul>
+      <p class="note">Pick a level to look at it. Everything stays on this page.</p>
+    </div>
+  </aside>
+
+  <section class="stage-wrap">
+    <div class="stage">
+      <svg id="stage-svg" role="img" aria-label="The level you are looking at, inside the ones above it"></svg>
+    </div>
+  </section>
+
+  <aside class="inspector" id="inspector"></aside>
+</main>
+
+<div class="timebar">
+  <button class="btn icon" id="rewind" aria-label="Step back">↶</button>
+  <button class="btn icon" id="play" aria-label="Pause">❚❚</button>
+  <input type="range" min="0" max="100" value="0" aria-label="Time">
+  <span id="clock">0.0 s</span>
+  <button class="btn" id="save">Copy save</button>
+</div>
+
+<script type="module" src="ui/app.js"></script>
+</body>
+</html>
