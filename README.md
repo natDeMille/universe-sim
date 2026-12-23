@@ -46,8 +46,9 @@ this law and see which levels survive" works.
 
 ## Tests
 
-    node engine/engine.test.mjs      # the engine: units, locking, substeps, save, rewind
-    node packs/neuron/pack.test.mjs  # the neuron: resting potential, spikes, TTX, the iron chain
+    node engine/engine.test.mjs          # the engine: units, locking, substeps, save, rewind
+    node packs/neuron/pack.test.mjs      # the neuron: resting potential, spikes, TTX, the iron chain
+    node packs/neuron/lessons.test.mjs   # every lesson can actually be finished
 
 No libraries, no install. They print what passed and exit non-zero on a failure.
 
@@ -59,3 +60,11 @@ the Na+/K+ pump, in mV, ms, mS/cm^2 and mM. Two things were added: gating
 rates scale with temperature (Q10 = 3, referenced to 37 C, so at 37 C the
 numbers are NeuroSim's exactly), and myelination is sped up for teaching,
 since the real thing takes days.
+
+## Known simplifications
+
+- Intracellular sodium creeps up over a long run: NeuroSim's pump is tuned
+  for short runs and is a little slower than the sodium leak at rest. The
+  "Why is the inside negative?" lesson says so rather than hiding it.
+- Myelination runs far faster than the real thing, which takes days.
+- Levels above the neuron are summary models, not simulations of their parts.

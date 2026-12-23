@@ -91,3 +91,21 @@ ul.levels .scale { color: var(--mute); font-size: 12px; }
 .link .who { min-width: 96px; }
 .link.here .arrow { color: var(--accent); }
 .link.here .who { color: var(--ink); font-weight: 600; }
+
+/* Design or Lessons: a switch, not another page. */
+.modes { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.modes button { background: var(--sunk); color: var(--mute); border: 0; padding: 5px 14px; cursor: pointer; font: inherit; }
+.modes button[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent-ink); }
+
+.lesson h2 { margin: 8px 0 6px; font-size: 16px; }
+.lesson p { margin: 0 0 8px; }
+.lesson-top { display: flex; justify-content: space-between; align-items: baseline; }
+.lesson-row { display: flex; gap: 8px; margin-top: 10px; }
+.lesson-pick { display: block; width: 100%; text-align: left; background: var(--sunk);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px;
+  color: var(--body); cursor: pointer; font: inherit; }
+.lesson-pick:hover { border-color: var(--accent); }
+.lesson-pick .who { display: block; color: var(--ink); font-weight: 600; }
+.check { color: var(--mute); font-size: 13px; }
+.check.done { color: var(--ok); font-weight: 600; }
+.btn.primary { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-ink); }

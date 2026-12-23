@@ -3,10 +3,18 @@
 
 import { Engine } from '../engine/engine.js';
 import { pack } from '../packs/neuron/pack.js';
+import { lessons } from '../packs/neuron/lessons.js';
 
 const engine = new Engine(pack.build());
 let current = engine.root.find('membrane');
 let playing = true;
+
+// Lessons are data in the pack. The page runs them; the engine knows nothing
+// about them.
+let mode = 'design';            // design | lessons
+let lesson = null;
+let stepIndex = 0;
+let stepDone = false;
 
 // The voltage trace belongs to the page, not to the simulation: it is what a
 // person watching the oscilloscope has seen, nothing the maths depends on.
@@ -220,6 +228,8 @@ function drawInspector() {
   const box = $('#inspector');
   box.replaceChildren();
 
+  if (mode === 'lessons') box.append(lessonCard());
+
   const head = el('div', { className: 'card' });
   head.append(el('h2', { textContent: current.label }));
   head.append(el('p', { className: 'note', textContent: metres(current.scale) + ' · ' + statusText(current) }));
@@ -319,6 +329,85 @@ function readings(level) {
   return parts.join(' · ');
 }
 
+// ----------------------------------------------------------------- lessons
+function lessonCard() {
+  const card = el('div', { className: 'card lesson' });
+
+  if (!lesson) {
+    card.append(el('div', { className: 'label', textContent: 'Lessons' }));
+    for (const l of lessons) {
+      const item = el('button', { type: 'button', className: 'lesson-pick' });
+      item.append(el('span', { className: 'who', textContent: l.title }),
+                  el('span', { className: 'note', textContent: l.blurb }));
+      item.onclick = () => { lesson = l; stepIndex = 0; stepDone = false; applyStep(); draw(); };
+      card.append(item);
+    }
+    card.append(el('p', { className: 'note', textContent: 'Each one sets the simulation up for you. You can change anything at any time.' }));
+    return card;
+  }
+
+  const step = lesson.steps[stepIndex];
+  const top = el('div', { className: 'lesson-top' });
+  const back = el('button', { type: 'button', className: 'crumb', textContent: '← all lessons' });
+  back.onclick = () => { lesson = null; draw(); };
+  top.append(back, el('span', { className: 'note', textContent: 'step ' + (stepIndex + 1) + ' of ' + lesson.steps.length }));
+  card.append(top);
+
+  card.append(el('h2', { textContent: step.title }));
+  card.append(el('p', { textContent: step.text }));
+  if (step.hint) card.append(el('p', { className: 'note', textContent: 'Try: ' + step.hint }));
+
+  const mark = el('p', { className: 'check', id: 'lesson-check' });
+  card.append(mark);
+
+  const row = el('div', { className: 'lesson-row' });
+  const again = el('button', { type: 'button', className: 'btn', textContent: 'Set it up again' });
+  again.onclick = () => { applyStep(); draw(); };
+  if (step.solution) {
+    const show = el('button', { type: 'button', className: 'btn', textContent: 'Show me' });
+    show.onclick = () => { applySet(step.solution); draw(); };
+    row.append(show);
+  }
+  const next = el('button', { type: 'button', className: 'btn primary', id: 'lesson-next' });
+  next.textContent = stepIndex + 1 < lesson.steps.length ? 'Next step' : 'Finish';
+  next.onclick = () => {
+    if (stepIndex + 1 < lesson.steps.length) { stepIndex += 1; stepDone = false; applyStep(); }
+    else { lesson = null; }
+    draw();
+  };
+  row.append(again, next);
+  card.append(row);
+  return card;
+}
+
+// Put the simulation where the step needs it. Conditions are set on the
+// level that owns them, the same as a person dragging the slider.
+function applyStep() {
+  const step = lesson.steps[stepIndex];
+  if (step.level) current = engine.root.find(step.level) || current;
+  for (const [name, on] of Object.entries(step.laws || {})) engine.setLaw(name, on);
+  applySet(step.set);
+  stepDone = false;
+}
+
+// Set conditions on the level that owns them, the same as dragging a slider.
+function applySet(values) {
+  for (const [key, value] of Object.entries(values || {})) {
+    const owner = ownerOf(current, key);
+    try { engine.set(owner.name, key, value); } catch { /* the pack moved on */ }
+  }
+}
+
+// Called every frame: has the student seen what the step is about yet?
+function checkStep() {
+  const node = $('#lesson-check');
+  if (!lesson || !node) return;
+  const step = lesson.steps[stepIndex];
+  if (!stepDone && step.check && step.check(engine)) stepDone = true;
+  node.textContent = stepDone ? '✓ there it is' : 'watching…';
+  node.className = 'check' + (stepDone ? ' done' : '');
+}
+
 // The level a condition is set on: this one, or the nearest above it.
 function ownerOf(level, key) {
   for (let l = level; l; l = l.parent) {
@@ -394,7 +483,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (playing) { engine.step(dt * speed()); sampleTrace(); drawStage(); refreshLive(); $('#clock').textContent = clockText(); }
+  if (playing) { engine.step(dt * speed()); sampleTrace(); drawStage(); refreshLive(); checkStep(); $('#clock').textContent = clockText(); }
   requestAnimationFrame(frame);
 }
 
@@ -403,6 +492,16 @@ $('#play').onclick = () => {
   $('#play').textContent = playing ? '❚❚' : '▶';
   $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
 };
+for (const button of document.querySelectorAll('#mode button')) {
+  button.onclick = () => {
+    mode = button.dataset.mode;
+    for (const b of document.querySelectorAll('#mode button')) {
+      b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+    }
+    draw();
+  };
+}
+
 $('#theme').onclick = () => {
   document.documentElement.classList.toggle('light');
   $('#theme').textContent = document.documentElement.classList.contains('light') ? '☾' : '☀';
