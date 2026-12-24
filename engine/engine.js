@@ -136,6 +136,7 @@ export class Level {
     this.status = 'ok';     // ok | at-risk | locked
     this.missing = [];
     this.problems = [];     // why, in words a person can follow
+    this.coarse = false;    // true when the last step was cruder than timestep
     this.summary = {};      // filled after each step, read by the level above
   }
 
@@ -350,8 +351,13 @@ export class Engine {
 
   stepLevel(level, dt) {
     if (level.status !== 'locked') {
-      const substeps = Math.min(1000, Math.max(1, Math.ceil(dt / level.timestep)));
+      const wanted = Math.max(1, Math.ceil(dt / level.timestep));
+      const substeps = Math.min(1000, wanted);
       const sub = dt / substeps;
+      // Past the cap the level is running at a coarser step than it asked
+      // for, so its maths is no longer the maths it promised. Say so rather
+      // than let it be wrong quietly.
+      level.coarse = wanted > substeps;
       const context = {
         conditions: level.conditionValues(),
         below: level.below(),

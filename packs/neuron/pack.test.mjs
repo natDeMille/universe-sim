@@ -1,8 +1,14 @@
 // Tests for the neuron pack: does it behave like a neuron?
 // Run with: node packs/neuron/pack.test.mjs
 import { Engine } from '../../engine/engine.js';
-import { build } from './pack.js';
+import { loadUniverse } from '../load.js';
+import { pack as proteins } from '../proteins/index.js';
+import { pack as neuron } from './index.js';
 import * as mem from './membrane.js';
+
+// The neuron pack is something added on top of the core, so every test
+// builds it the way the app does.
+const build = () => loadUniverse([proteins, neuron]).root;
 
 let passed = 0, failed = 0;
 function test(name, fn) {

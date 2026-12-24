@@ -308,6 +308,15 @@ test('listeners hear about changes', () => {
   }
 });
 
+test('a level says when it is being run too coarsely', () => {
+  const { universe, cell } = build();
+  const engine = new Engine(universe);
+  engine.step(0.01);
+  eq(cell.coarse, false, 'a step it can manage');
+  engine.step(60);                     // far more than 1000 of its steps
+  eq(cell.coarse, true, 'a step it cannot');
+});
+
 console.log('\ncollapse');
 test('a condition cannot stand in for the law of the same name', () => {
   // The universe sets a temperature AND a law provides temperature. Switching

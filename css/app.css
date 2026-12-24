@@ -121,3 +121,9 @@ ul.levels .scale { color: var(--mute); font-size: 12px; }
 select.reach { background: var(--field); color: var(--mute); border: 1px solid var(--line);
   border-radius: 6px; padding: 1px 4px; font: inherit; font-size: 12px; max-width: 130px; }
 select.reach:hover { color: var(--body); border-color: var(--accent); }
+
+/* Which packs are loaded */
+.packs { display: flex; align-items: center; gap: 10px; margin-right: 4px; }
+.packs .pack { display: flex; align-items: center; gap: 5px; color: var(--mute); cursor: pointer; font-size: 13px; }
+.packs .pack:hover { color: var(--body); }
+.packs input { accent-color: var(--accent); }

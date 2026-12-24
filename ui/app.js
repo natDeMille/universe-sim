@@ -2,14 +2,23 @@
 // stage and the inspector show, and never navigates anywhere.
 
 import { Engine } from '../engine/engine.js';
-import { pack } from '../packs/neuron/pack.js';
-import { lessons } from '../packs/neuron/lessons.js';
+import { loadUniverse } from '../packs/load.js';
+import { pack as proteins } from '../packs/proteins/index.js';
+import { pack as neuronPack } from '../packs/neuron/index.js';
+import { pack as leafPack } from '../packs/leaf/index.js';
 
-const engine = new Engine(pack.build());
-let current = engine.root.find('membrane');
+// The core is always loaded. Everything else is added on top, and can be
+// taken away again: that is the whole point of a pack.
+const CATALOGUE = [neuronPack, leafPack];
+const loadedIds = new Set(['neuron']);
+
+let universe = null;
+let engine = null;
+let lessons = [];
+let current = null;
 let playing = true;
 
-// Lessons are data in the pack. The page runs them; the engine knows nothing
+// Lessons are data in a pack. The page runs them; the engine knows nothing
 // about them.
 let mode = 'design';            // design | lessons
 let lesson = null;
@@ -22,11 +31,30 @@ const TRACE = 600;
 const trace = [];
 function sampleTrace() {
   const m = engine.root.find('membrane');
+  if (!m) return;                       // no pack with a membrane is loaded
   trace.push({ V: m.state.V, t: m.state.t });
   if (trace.length > TRACE) trace.shift();
 }
 
 const $ = (sel) => document.querySelector(sel);
+
+function start(keepLevel = null) {
+  const chosen = CATALOGUE.filter((p) => loadedIds.has(p.id));
+  universe = loadUniverse([proteins, ...chosen]);
+  engine = new Engine(universe.root);
+  lessons = universe.lessons;
+  window.sim = { engine, universe, get current() { return current; } };
+  lesson = null;
+  trace.length = 0;
+  current = (keepLevel && engine.root.find(keepLevel))
+    || engine.root.find('membrane')
+    || engine.root.find('matter')
+    || engine.root;
+  if (!lessons.length && mode === 'lessons') mode = 'design';
+  $('#pack-title').textContent = universe.title;
+  drawPacks();
+  draw();
+}
 const el = (tag, props = {}, kids = []) => {
   const node = Object.assign(document.createElement(tag), props);
   for (const k of [].concat(kids)) node.append(k);
@@ -128,6 +156,10 @@ function drawStage() {
 
   svg.append(ns('text', { x: 24, y: 500, 'font-size': 11, fill: 'var(--mute)' },
     'across ' + metres(current.scale) + ' · scroll or use + and - to move between levels'));
+  if (current.coarse) {
+    svg.append(ns('text', { x: 24, y: 482, 'font-size': 11, fill: 'var(--risk)' },
+      'running in steps bigger than this level asked for: slow the clock down to trust it'));
+  }
 
   if (current.state.myelin !== undefined) {
     const w = 260 * current.state.myelin;
@@ -331,15 +363,13 @@ function drawInspector() {
       const tick = el('input', { type: 'checkbox', checked: law.enabled });
       tick.setAttribute('role', 'switch');
       tick.onchange = () => { engine.setLaw(law.name, tick.checked); draw(); };
-      const reach = law.scales
-        ? 'reaches ' + metres(law.scales.from ?? 0) + ' to ' + metres(law.scales.to ?? Infinity)
-        : '';
       const name = el('span', { textContent: law.label, style: 'flex:1' });
       if (law.because) name.title = law.because;
-      row.append(tick, name, reachPicker(law),
+      // The engine can limit a law to a range of scales, but the app does not
+      // offer it yet: a universal law is universal until the core is settled.
+      row.append(tick, name,
                  el('span', { className: 'note',
                    textContent: level === current ? 'local' : 'from ' + level.label }));
-      void reach;
       laws.append(row);
     }
   }
@@ -373,25 +403,6 @@ function readings(level) {
     parts.push(key + ' ' + shown);
   }
   return parts.join(' · ');
-}
-
-// How far up the scales a law reaches. "Everywhere", or stopping at one of
-// the levels in this universe: a law can hold up to a body and be absent at
-// anything larger.
-function reachPicker(law) {
-  const pick = el('select', { className: 'reach' });
-  pick.append(el('option', { value: '', textContent: 'everywhere' }));
-  for (const level of levelsInOrder()) {
-    const option = el('option', { value: String(level.scale), textContent: 'up to ' + level.label });
-    if (law.scales && law.scales.to === level.scale) option.selected = true;
-    pick.append(option);
-  }
-  pick.title = 'How far this law reaches';
-  pick.onchange = () => {
-    engine.setLawReach(law.name, pick.value ? { from: 0, to: Number(pick.value) } : null);
-    draw();
-  };
-  return pick;
 }
 
 // ---------------------------------------------------------------- problems
@@ -448,6 +459,9 @@ function lessonCard() {
 
   if (!lesson) {
     card.append(el('div', { className: 'label', textContent: 'Lessons' }));
+    if (!lessons.length) {
+      card.append(el('p', { className: 'note', textContent: 'No pack with lessons is loaded.' }));
+    }
     for (const l of lessons) {
       const item = el('button', { type: 'button', className: 'lesson-pick' });
       item.append(el('span', { className: 'who', textContent: l.title }),
@@ -596,7 +610,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (playing) { engine.step(dt * speed()); sampleTrace(); drawStage(); refreshLive(); checkStep(); $('#clock').textContent = clockText(); }
+  if (playing && engine) { engine.step(dt * speed()); sampleTrace(); drawStage(); refreshLive(); checkStep(); $('#clock').textContent = clockText(); }
   requestAnimationFrame(frame);
 }
 
@@ -632,16 +646,30 @@ $('#rewind').onclick = () => {
   $('#clock').textContent = clockText();
 };
 $('#save').onclick = () => {
-  const text = JSON.stringify(Object.assign(engine.save(), { pack: pack.id }), null, 2);
+  const text = JSON.stringify(Object.assign(engine.save(), { packs: universe.packs.map((p) => p.id) }), null, 2);
   navigator.clipboard?.writeText(text).then(
     () => { $('#save').textContent = 'copied'; setTimeout(() => { $('#save').textContent = 'Copy save'; }, 1400); },
     () => { $('#save').textContent = 'could not copy'; },
   );
 };
 
-// Handy in the browser console while we are still experimenting.
-window.sim = { engine, pack, get current() { return current; } };
+// Which packs are loaded, as a list you can change.
+function drawPacks() {
+  const box = $('#packs');
+  box.replaceChildren();
+  box.append(el('span', { className: 'note', textContent: 'Core' }));
+  for (const p of CATALOGUE) {
+    const label = el('label', { className: 'pack' });
+    const tick = el('input', { type: 'checkbox', checked: loadedIds.has(p.id) });
+    tick.title = p.blurb || p.title;
+    tick.onchange = () => {
+      if (tick.checked) loadedIds.add(p.id); else loadedIds.delete(p.id);
+      start(current && current.name);
+    };
+    label.append(tick, el('span', { textContent: p.title }));
+    box.append(label);
+  }
+}
 
-$('#pack-title').textContent = pack.title;
-draw();
+start();
 requestAnimationFrame(frame);

@@ -47,6 +47,7 @@ this law and see which levels survive" works.
 ## Tests
 
     node engine/engine.test.mjs          # the engine: units, locking, substeps, save, rewind
+    node packs/packs.test.mjs            # the core stands alone, packs plug in and come out
     node packs/neuron/pack.test.mjs      # the neuron: resting potential, spikes, TTX, the iron chain
     node packs/neuron/lessons.test.mjs   # every lesson can actually be finished
 
@@ -68,3 +69,21 @@ since the real thing takes days.
   "Why is the inside negative?" lesson says so rather than hiding it.
 - Myelination runs far faster than the real thing, which takes days.
 - Levels above the neuron are summary models, not simulations of their parts.
+
+## Packs
+
+The core is a universe, an Earth, particles and the laws that hold
+everywhere. It loads on its own: open the page with every pack unticked and
+you still get a universe with particles moving at whatever temperature it
+has. Everything else is added on top.
+
+    packs/core        the universe, the Earth, particles, the universal laws
+    packs/proteins    a protein and the particles it is made of; goes anywhere
+    packs/neuron      body, brain, neuron, membrane; asks for a protein inside
+    packs/leaf        a small second pack, to show the same parts travel
+    packs/load.js     builds a universe from the core plus a list of packs
+
+A pack says what it needs, brings its own laws and its own lessons, and
+attaches its levels inside a universe the core built. The neuron pack and
+the leaf pack both put the same proteins pack inside themselves, in
+completely different places, with no change to the engine.

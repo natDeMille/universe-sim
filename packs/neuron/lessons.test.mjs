@@ -3,8 +3,12 @@
 // lesson that will embarrass someone in front of a class.
 // Run with: node packs/neuron/lessons.test.mjs
 import { Engine } from '../../engine/engine.js';
-import { build } from './pack.js';
+import { loadUniverse } from '../load.js';
+import { pack as proteins } from '../proteins/index.js';
+import { pack as neuron } from './index.js';
 import { lessons } from './lessons.js';
+
+const build = () => loadUniverse([proteins, neuron]).root;
 
 let passed = 0, failed = 0;
 function test(name, fn) {
