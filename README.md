@@ -57,6 +57,34 @@ for itself, energy appeared from nowhere whenever two levels ran at different
 speeds. `engine.ledger` reports heat in, heat out, what a thermostat put in,
 what is now stored, and the error between them; a test keeps it at zero.
 
+## Dials, not just switches
+
+Switching a universal law off ends everything that needed it, which teaches one
+thing once. A law can also say `adjustable: true`, and then it is told
+`ctx.strength` (0 to 1) and does that much of its work. At 0 it provides
+nothing, the same as being switched off. `engine.setStrength(law, fraction)`
+moves it; the page gives any adjustable law a dial.
+
+`engine.strain()` says whether each level is **steady**, **straining** or
+**failing**, by comparing it with itself a while ago. A firing cell swings a
+hundred millivolts every few milliseconds, so instants say nothing: each
+level's numbers are averaged over stretches of simulated time and those
+averages are compared. A level that cannot run at all is failing; one whose
+averages are drifting is straining; one whose activity has stopped has failed.
+A level can name its bookkeeping in `counters` (a clock, a tally) so that it is
+left out, and give its numbers readable words in `names`.
+
+**What the sodium pump actually does here.** Turning the pump down at rest
+works as you would hope: sodium creeps in at 0.06 mM/s at full strength, 0.12
+at half and 0.19 at none, the resting potential sags from -68.9 to -67.3 mV,
+and the membrane reads steady, straining, straining. Under a steady electrode
+current it is different: the cell loads sodium and falls silent after 15 to 25
+seconds **at any pump strength**, and a weaker pump actually buys more spikes,
+because this pump is electrogenic and its outward current also brakes the cell.
+That is a property of NeuroSim's numbers, where each spike moves about 1 mM of
+sodium and a real cell moves about 0.01 mM. Watching the rundown needs the
+clock at real time; at the membrane's default slow motion it takes far too long.
+
 ## How far a change reaches
 
 Everything in a universe is connected, so the useful question is not whether a

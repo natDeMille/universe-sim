@@ -481,6 +481,108 @@ console.log('\nstores, boundaries and balance');
   });
 }
 
+console.log('\nturning a law down');
+{
+  // A tank that leaks, and a pump that puts water back. The pump can be
+  // turned down instead of off.
+  const tanks = (strength = 1) => {
+    const world = new Level({
+      name: 'world', label: 'World', scale: 10,
+      conditions: { supply: q(1, '') },
+      laws: [new Law({ name: 'plumbing', label: 'Plumbing', provides: ['water'] })],
+    });
+    const pump = new Law({
+      name: 'pump', label: 'Pump', requires: ['water'], provides: ['pressure'],
+      adjustable: true, strength,
+      step(level, dt, { strength: how = 1 }) { level.state.level += how * 2 * dt; },
+    });
+    const leak = new Law({
+      name: 'leak', label: 'Leak',
+      step(level, dt) { level.state.level -= 2 * dt; },
+    });
+    const tank = world.add(new Level({
+      name: 'tank', label: 'Tank', scale: 1, timestep: 0.01,
+      requires: ['pressure'], state: { level: 100 },
+      laws: [pump, leak],
+      summarise: (l) => ({ level: l.state.level }),
+    }));
+    return { world, tank, pump, engine: new Engine(world) };
+  };
+
+  test('a law at full strength does all of its work', () => {
+    const { tank, engine } = tanks();
+    for (let i = 0; i < 100; i++) engine.step(0.05);
+    close(tank.state.level, 100, 0.01, 'the tank should hold level');
+  });
+
+  test('turning a law down does less of its work, it does not stop it', () => {
+    const { tank, engine } = tanks();
+    engine.setStrength('pump', 0.5);
+    for (let i = 0; i < 100; i++) engine.step(0.05);
+    ok(tank.state.level < 100 && tank.state.level > 90,
+       'expected a slow fall, got ' + tank.state.level.toFixed(1));
+    eq(tank.status, 'ok', 'a weakened law should not lock the level');
+  });
+
+  test('turned right down, a law provides nothing, the same as switched off', () => {
+    const { tank, engine } = tanks();
+    engine.setStrength('pump', 0);
+    eq(tank.status, 'locked', 'nothing is providing pressure any more');
+  });
+
+  test('each law is told its own strength, not another law\u2019s', () => {
+    const { engine } = tanks();
+    const told = {};
+    for (const law of engine.root.find('tank').laws) {
+      const inner = law.step;
+      law.step = (level, dt, ctx) => { told[law.name] = ctx.strength; inner(level, dt, ctx); };
+    }
+    engine.setStrength('pump', 0.5);
+    engine.step(0.05);
+    eq(told.pump, 0.5, 'the pump was turned down');
+    eq(told.leak, 1, 'the leak was not');
+  });
+
+  test('a strength is kept when a universe is saved', () => {
+    const a = tanks(); a.engine.setStrength('pump', 0.3);
+    const saved = JSON.parse(JSON.stringify(a.engine.save()));
+    const b = tanks();
+    b.engine.load(saved);
+    close(b.pump.strength, 0.3, 1e-9, 'the strength did not come back');
+  });
+
+  console.log('\ncoping, straining, failing');
+
+  test('a level that holds where it was reads as steady', () => {
+    const { engine } = tanks();
+    for (let i = 0; i < 1200; i++) engine.step(0.05);
+    eq(engine.strain().tank.kind, 'steady', 'a tank holding level is steady');
+  });
+
+  test('a level whose numbers are drifting reads as straining', () => {
+    const { engine } = tanks();
+    engine.setStrength('pump', 0.5);
+    for (let i = 0; i < 1200; i++) engine.step(0.05);
+    eq(engine.strain().tank.kind, 'straining', 'a tank slowly emptying is straining');
+  });
+
+  test('a level that cannot run reads as failing', () => {
+    const { engine } = tanks();
+    engine.setStrength('pump', 0);
+    for (let i = 0; i < 400; i++) engine.step(0.05);
+    eq(engine.strain().tank.kind, 'failing', 'a locked level is failing');
+  });
+
+  test('what only keeps count is left out of the judgement', () => {
+    const { tank, engine } = tanks();
+    tank.state.ticks = 0;
+    tank.counters = ['ticks'];
+    tank.after = (level, dt) => { level.state.ticks += dt; };
+    for (let i = 0; i < 1200; i++) engine.step(0.05);
+    eq(engine.strain().tank.kind, 'steady', 'a counter rising is not strain');
+  });
+}
+
 console.log('\nhow far a change reaches');
 {
   // A room, a box inside it with a heater, and a thermostat holding the box.

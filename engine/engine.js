@@ -152,12 +152,28 @@ export class Law {
   // scales:    { from, to } in metres, the sizes this law reaches. A law can
   //            hold all the way up to a body and stop short of a society.
   // because:   one line on what stops being possible without it.
+  // adjustable: this law reads ctx.strength and does that much of its work, so
+  //            it can be turned down instead of only off. Switching a universal
+  //            law off ends everything, which teaches one thing once; turning a
+  //            process down shows what copes, what strains and what fails.
+  // strength:  0 to 1, how much of its work it is doing. At 0 it provides
+  //            nothing, the same as being switched off.
   constructor({ name, label, requires = [], provides = [], params = {}, step = null, enabled = true,
-                origin = null, scales = null, because = null }) {
-    Object.assign(this, { name, label, requires, provides, params, step, enabled, origin, scales, because });
+                origin = null, scales = null, because = null, adjustable = false, strength = 1 }) {
+    Object.assign(this, { name, label, requires, provides, params, step, enabled, origin, scales,
+                          because, adjustable, strength });
   }
 
   setEnabled(on) { this.enabled = !!on; return this; }
+
+  setStrength(fraction) {
+    this.strength = Math.min(1, Math.max(0, Number(fraction)));
+    return this;
+  }
+
+  // Working at all? A law turned right down is doing nothing, so it provides
+  // nothing, the same as one that is switched off.
+  get working() { return this.enabled && this.strength > 0; }
 
   // Does this law reach the size this level is?
   actsAt(level) {
@@ -181,6 +197,11 @@ export class Level {
   // before/after: run around the laws on every substep. A law can be switched
   //             off, so anything that must always happen (adding up what the
   //             laws did, moving the state forward) belongs here, not in a law.
+  // names:     the pack's own words for its numbers, used when the engine has
+  //            to say which one is drifting: { 'cin.Na': 'sodium inside' }.
+  // counters:  names in state that only keep count, such as a clock or a
+  //            tally of spikes. They always rise, so they say nothing about
+  //            whether the level is coping, and are left out of that.
   // requiresBelow: names of levels inside this one that have to be working.
   //            A brain with no working neurons is not a brain, so a failure
   //            deep down climbs back up instead of stopping where it started.
@@ -191,9 +212,9 @@ export class Level {
   //         and the engine records what that costs.
   constructor({ name, label, scale, timestep = Infinity, laws = [], conditions = {},
                 requires = [], requiresBelow = [], state = {}, summarise = null, draw = null,
-                before = null, after = null, stores = {}, modes = {} }) {
+                before = null, after = null, stores = {}, modes = {}, counters = [], names = {} }) {
     Object.assign(this, { name, label, scale, timestep, laws, requires, requiresBelow,
-                          state, draw, before, after, modes });
+                          state, draw, before, after, modes, counters, names });
     this.stores = {};
     for (const [kind, value] of Object.entries(stores)) {
       this.stores[kind] = value instanceof Store ? value : new Store(Object.assign({ kind }, value));
@@ -282,7 +303,7 @@ export class Level {
     const names = new Set(Object.keys(this.effectiveConditions()).filter((k) => !caps.has(k)));
     for (let l = this; l; l = l.parent) {
       for (const law of l.laws) {
-        if (law.enabled && law.actsAt(this)) for (const p of law.provides) names.add(p);
+        if (law.working && law.actsAt(this)) for (const p of law.provides) names.add(p);
       }
     }
     return names;
@@ -322,6 +343,33 @@ export class Level {
 // level's own values and what it is spending to hold them.
 // Put a store back exactly as it was, flows and all, so rewinding or asking
 // the universe a question leaves no trace.
+// Every number in a level's snapshot, flattened to one list. Arrays are left
+// out: particles moving about is what they do, not a sign of strain.
+function flattenNumbers(kept, prefix = '', out = {}) {
+  if (!kept || typeof kept !== 'object') return out;
+  for (const [key, value] of Object.entries(kept)) {
+    if (Array.isArray(value)) continue;
+    if (typeof value === 'number') out[prefix + key] = value;
+    else if (value && typeof value === 'object') {
+      if ('value' in value && 'unit' in value) out[prefix + key] = value.value;
+      else flattenNumbers(value, prefix + key + '.', out);
+    }
+  }
+  return out;
+}
+
+// A raw key, said in words. state.cin.Na -> "cin Na" is still jargon, but it
+// is the pack's own word for it, and better than inventing a translation here.
+// The key as a pack would write it: state.cin.Na -> cin.Na
+function plainKey(key) {
+  return String(key).replace(/^(state|conditions|stores)\./, '');
+}
+
+function plainName(key) {
+  return String(key).replace(/^state\./, '').replace(/^conditions\./, '')
+    .replace(/^stores\./, '').replace(/\./g, ' ');
+}
+
 function putStoreBack(store, kept) {
   if (kept === null || kept === undefined) return;
   if (typeof kept === 'number') { store.amount = kept; return; }
@@ -365,6 +413,10 @@ export class Engine {
     this.history = [];
     // What crossed the boundaries last step, and whether the books balanced.
     this.ledger = { in: 0, out: 0, held: 0, moved: 0, stored: 0, error: 0 };
+    // A trail of averages, so a level can be compared with itself a while ago.
+    this.trailEvery = 1.5;             // seconds of simulated time per entry
+    this.trail = [];
+    this.watching = { span: 0, sums: {} };
     this.check();
     this.initStores();
   }
@@ -386,7 +438,7 @@ export class Engine {
 
     const lawsShort = [];
     for (const law of level.laws) {
-      if (!law.enabled || !law.actsAt(level)) continue;
+      if (!law.working || !law.actsAt(level)) continue;
       for (const name of law.requires) {
         if (have.has(name)) continue;
         lawsShort.push(name);
@@ -432,11 +484,12 @@ export class Engine {
     if (!providers.length) {
       return { name, need, where: null, law: null, reason: 'nothing in this universe provides ' + name };
     }
-    const off = providers.find(({ law }) => !law.enabled);
+    const off = providers.find(({ law }) => !law.working);
     if (off) {
       const where = off.law.origin ? level.root().descendants().find((l) => l.name === off.law.origin) : off.level;
       return { name, need, where: where || off.level, law: off.law,
-               reason: off.law.label + ' is switched off' };
+               reason: off.law.enabled ? off.law.label + ' is turned right down'
+                                       : off.law.label + ' is switched off' };
     }
     const outOfReach = providers.find(({ law }) => !law.actsAt(level));
     if (outOfReach) {
@@ -472,6 +525,7 @@ export class Engine {
     // Summaries are read again after the flows, so what a level reports is
     // what it is now, not what it was before the heat moved.
     for (const level of this.root.descendants()) level.summary = level.summarise(level) || {};
+    this.watchLevels(dt);
     this.remember();
     this.emit('stepped');
   }
@@ -496,13 +550,98 @@ export class Engine {
       for (let i = 0; i < substeps; i++) {
         if (level.before) level.before(level, sub, context);
         for (const law of level.laws) {
-          if (law.enabled && law.step && law.actsAt(level)) law.step(level, sub, context);
+          if (!law.working || !law.step || !law.actsAt(level)) continue;
+          // A law that can be turned down is told how much of its work to do.
+          // One that cannot simply never looks.
+          law.step(level, sub, Object.assign({}, context, { strength: law.strength }));
         }
         if (level.after) level.after(level, sub, context);
       }
     }
     for (const child of level.children) this.stepLevel(child, dt);
     level.summary = level.summarise(level) || {};
+  }
+
+  // -------------------------------------------------------------- strain
+  //
+  // Is a level coping? Switching a law off and watching everything stop
+  // teaches one thing once. What is worth watching is a level that keeps
+  // going while something it depends on is weakened: it copes, then strains,
+  // then fails.
+  //
+  // A firing cell swings by a hundred millivolts every few milliseconds, so
+  // comparing two instants says nothing. Instead each level's numbers are
+  // averaged over a stretch of time, and those averages are compared with the
+  // ones from a while back. Spikes average out; drift does not.
+  //
+  //   failing   it cannot run, or something it was doing has stopped
+  //   straining its averages are moving rather than holding
+  //   steady    it is holding where it was
+  watchLevels(dt) {
+    const w = this.watching;
+    for (const level of this.root.descendants()) {
+      const numbers = flattenNumbers({ state: level.state, conditions: level.conditions,
+                                       stores: Object.fromEntries(Object.entries(level.stores)
+                                         .map(([k, st]) => [k, st.amount])) });
+      const sums = w.sums[level.name] || (w.sums[level.name] = {});
+      for (const [key, value] of Object.entries(numbers)) {
+        if (Number.isFinite(value)) sums[key] = (sums[key] || 0) + value * dt;
+      }
+    }
+    w.span += dt;
+    if (w.span >= this.trailEvery) {
+      const means = {};
+      for (const [name, sums] of Object.entries(w.sums)) {
+        means[name] = Object.fromEntries(Object.entries(sums).map(([k, v]) => [k, v / w.span]));
+      }
+      this.trail.push({ time: this.time, means });
+      while (this.trail.length > 40) this.trail.shift();
+      this.watching = { span: 0, sums: {} };
+    }
+  }
+
+  strain({ seconds = 12 } = {}) {
+    const out = {};
+    const latest = this.trail[this.trail.length - 1];
+    let earlier = null;
+    for (let i = this.trail.length - 2; i >= 0; i--) {
+      earlier = this.trail[i];
+      if (latest && latest.time - earlier.time >= seconds) break;
+    }
+    for (const level of this.root.descendants()) {
+      if (level.status === 'locked') {
+        out[level.name] = { kind: 'failing', drift: 1, why: 'it cannot run at all' };
+        continue;
+      }
+      if (!latest || !earlier || latest === earlier) {
+        out[level.name] = { kind: 'steady', drift: 0, why: null };
+        continue;
+      }
+      const was = earlier.means[level.name] || {};
+      const now = latest.means[level.name] || {};
+      const skip = new Set((level.counters || []).map((c) => 'state.' + c));
+      let drift = 0, stopped = null, worst = null;
+      for (const key of Object.keys(was)) {
+        if (skip.has(key)) continue;
+        const a = was[key], b = now[key];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const size = Math.max(Math.abs(a), Math.abs(b));
+        if (size < 1e-9) continue;
+        const change = Math.abs(b - a) / size;
+        if (change > drift) { drift = change; worst = key; }
+        // Something that was happening and has stopped. A cell that was
+        // firing and has gone quiet is not drifting; it has failed.
+        if (Math.abs(a) > 1e-6 && Math.abs(b) < Math.abs(a) * 0.05) stopped = key;
+      }
+      let kind = 'steady';
+      if (stopped) kind = 'failing';
+      else if (drift >= 0.08) kind = 'straining';
+      const said = (key) => level.names[plainKey(key)] || plainName(key);
+      out[level.name] = { kind, drift, worst: worst ? said(worst) : null,
+                          why: stopped ? said(stopped) + ' has stopped'
+                             : worst ? said(worst) + ' is drifting' : null };
+    }
+    return out;
   }
 
   // --------------------------------------------------------------- reach
@@ -525,7 +664,7 @@ export class Engine {
   snapshot() {
     const laws = {};
     for (const level of this.root.descendants()) {
-      for (const law of level.laws) laws[law.name] = law.enabled;
+      for (const law of level.laws) laws[law.name] = { enabled: law.enabled, strength: law.strength };
     }
     return { time: this.time, states: this.snapshotStates(), laws, ledger: Object.assign({}, this.ledger) };
   }
@@ -546,7 +685,8 @@ export class Engine {
         }
       }
       for (const law of level.laws) {
-        if (law.name in snap.laws) law.setEnabled(snap.laws[law.name]);
+        const kept = snap.laws[law.name];
+        if (kept) { law.setEnabled(kept.enabled); law.setStrength(kept.strength); }
       }
     }
     for (const level of this.root.descendants()) level.summary = level.summarise(level) || {};
@@ -721,7 +861,7 @@ export class Engine {
     if (level.status === 'locked') return false;
     if (!store.law) return true;
     for (const l of this.root.descendants()) {
-      for (const law of l.laws) if (law.name === store.law) return law.enabled && law.actsAt(level);
+      for (const law of l.laws) if (law.name === store.law) return law.working && law.actsAt(level);
     }
     return true;
   }
@@ -790,6 +930,19 @@ export class Engine {
     this.check();
     this.emit('conditions', { level, key });
     return level.conditions[key];
+  }
+
+  // Turn a law down rather than off: 1 is all of it, 0 is none. Only a law
+  // that says it is adjustable will take any notice.
+  setStrength(lawName, fraction) {
+    let found = null;
+    for (const level of this.root.descendants()) {
+      for (const law of level.laws) if (law.name === lawName) { law.setStrength(fraction); found = law; }
+    }
+    if (!found) throw new Error('no law named ' + lawName);
+    this.check();
+    this.emit('laws', { law: found });
+    return found.strength;
   }
 
   // Change how a level gets one of its values: worked out from its store,
@@ -907,7 +1060,10 @@ export class Engine {
     for (const level of this.root.descendants()) {
       const own = Object.entries(level.conditions);
       if (own.length) conditions[level.name] = Object.fromEntries(own.map(([k, v]) => [k, v.toJSON()]));
-      for (const law of level.laws) if (!law.enabled) laws[law.name] = false;
+      for (const law of level.laws) {
+        if (!law.enabled) laws[law.name] = false;
+        else if (law.strength !== 1) laws[law.name] = law.strength;
+      }
     }
     const modes = {};
     const stores = {};
@@ -940,7 +1096,11 @@ export class Engine {
       }
     }
     for (const level of this.root.descendants()) {
-      for (const law of level.laws) law.setEnabled(!(law.name in (saved.laws || {})));
+      for (const law of level.laws) {
+        const kept = (saved.laws || {})[law.name];
+        law.setEnabled(kept !== false);
+        law.setStrength(typeof kept === 'number' ? kept : 1);
+      }
     }
     this.seed = saved.seed ?? 1;
     this.random = makeRandom(this.seed);

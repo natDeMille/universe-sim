@@ -70,11 +70,15 @@ export function laws() {
       label: 'Na+/K+ pump',
       requires: ['concentration-gradients'],
       provides: ['ion-gradients'],
-      step(level, dt) {
+      // Turn this down rather than off and the cell does not stop: it keeps
+      // firing while its gradients run down, then goes quiet. That is the
+      // thing worth watching, and it is why the dial exists.
+      adjustable: true,
+      step(level, dt, { strength = 1 }) {
         const ms = dt * 1000;
         const s = level.state;
         const n15 = Math.pow(s.cin.Na, 1.5);
-        const ip = mem.PUMP_MAX * (n15 / (n15 + 31.6228)) * (s.cout.K / (s.cout.K + 1.5));
+        const ip = strength * mem.PUMP_MAX * (n15 / (n15 + 31.6228)) * (s.cout.K / (s.cout.K + 1.5));
         s.currents['Na+/K+ pump'] = (s.currents['Na+/K+ pump'] || 0) + ip;
         s.cin.Na += -3 * ip * mem.K_CONC * ms;
         s.cin.K += 2 * ip * mem.K_CONC * ms;
@@ -269,6 +273,15 @@ export function attach(root, lib) {
       stim: q(0, 'uA/cm2', { min: -20, max: 40, label: 'Electrode current' }),
     },
     state: mem.restingMembrane(),
+    // Its own clock and its tally of spikes only ever rise, so they say
+    // nothing about whether the membrane is coping.
+    counters: ['t', 'spikes'],
+    // The engine has to say which number is drifting, so give it words.
+    names: {
+      'cin.Na': 'sodium inside', 'cin.K': 'potassium inside', 'cin.Cl': 'chloride inside',
+      'cout.Na': 'sodium outside', 'cout.K': 'potassium outside',
+      V: 'the voltage', rate: 'its firing', prevV: 'the voltage',
+    },
     laws: [law.sodiumPump, law.leak, law.sodiumChannel, law.potassiumChannel],
     before: beforeMembrane,
     after: afterMembrane,

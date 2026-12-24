@@ -141,3 +141,10 @@ ul.levels button.pulse { animation: feltpulse 420ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
   ul.levels button.pulse { animation: none; }
 }
+
+/* How a level is coping while something it depends on is weakened. */
+ul.levels button.straining { border-color: var(--risk); }
+ul.levels button.failing { border-color: var(--locked); }
+ul.levels button.failing span:nth-child(2) { color: var(--locked); }
+.field.dial { margin-top: 2px; padding-left: 26px; }
+.field.dial input[type=range] { width: 100%; accent-color: var(--risk); }

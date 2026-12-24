@@ -109,6 +109,7 @@ function drawRail() {
     const button = el('button', { type: 'button' });
     button.setAttribute('aria-current', String(level === current));
     const felt = reach[level.name];
+    const coping = strain[level.name];
     button.append(
       el('span', { className: 'dot ' + level.status }),
       el('span', { textContent: level.label, style: 'flex:1' }),
@@ -117,6 +118,11 @@ function drawRail() {
     if (felt && felt.kind !== 'none') {
       button.classList.add('felt-' + felt.kind);
       button.title = reachWords(felt.kind, level);
+    }
+    if (coping && coping.kind !== 'steady') {
+      button.classList.add(coping.kind);
+      button.title = level.label + ' is ' + coping.kind
+        + (coping.why ? ': ' + coping.why : '');
     }
     button.onclick = () => goTo(level);
     list.append(el('li', {}, button));
@@ -400,6 +406,48 @@ function drawInspector() {
   }
   box.append(conditions);
 
+  const laws = el('div', { className: 'card' });
+  laws.append(el('div', { className: 'label', textContent: 'Laws acting here' }));
+  for (const level of current.path()) {
+    for (const law of level.laws) {
+      const row = el('label', { className: 'row law' });
+      const tick = el('input', { type: 'checkbox', checked: law.enabled });
+      tick.setAttribute('role', 'switch');
+      tick.onchange = () => { engine.setLaw(law.name, tick.checked); draw(); };
+      const name = el('span', { textContent: law.label, style: 'flex:1' });
+      if (law.because) name.title = law.because;
+      // The engine can limit a law to a range of scales, but the app does not
+      // offer it yet: a universal law is universal until the core is settled.
+      row.append(tick, name,
+                 el('span', { className: 'note',
+                   textContent: level === current ? 'local' : 'from ' + level.label }));
+      laws.append(row);
+      // A law that can be turned down gets a dial. Switching a law off ends
+      // everything that needed it, which teaches one thing once; turning it
+      // down shows what copes, what strains and what finally fails.
+      if (law.adjustable) {
+        const field = el('div', { className: 'field dial' });
+        const reading = el('span', { className: 'note',
+          textContent: Math.round(law.strength * 100) + '% strength' });
+        field.append(reading);
+        const dial = el('input', { type: 'range', step: 'any' });
+        dial.min = 0; dial.max = 1; dial.value = law.strength;
+        dial.disabled = !law.enabled;
+        dial.oninput = () => {
+          engine.setStrength(law.name, Number(dial.value));
+          reading.textContent = Math.round(law.strength * 100) + '% strength';
+        };
+        dial.onchange = () => { strainFrom = engine.time; draw(); };
+        field.append(dial);
+        laws.append(field);
+      }
+    }
+  }
+  if (current.missing.length) {
+    laws.append(el('p', { className: 'note', textContent: 'Missing: ' + current.missing.join(', ') }));
+  }
+  box.append(laws);
+
   // The chain. Conditions fall to everything below, summaries rise to
   // everything above, and this is what each level is reporting right now.
   const chain = el('div', { className: 'card' });
@@ -419,29 +467,6 @@ function drawInspector() {
   chain.append(el('p', { className: 'note',
     textContent: 'Conditions fall to the levels below. What each level reports rises to the ones above.' }));
   box.append(chain);
-
-  const laws = el('div', { className: 'card' });
-  laws.append(el('div', { className: 'label', textContent: 'Laws acting here' }));
-  for (const level of current.path()) {
-    for (const law of level.laws) {
-      const row = el('label', { className: 'row law' });
-      const tick = el('input', { type: 'checkbox', checked: law.enabled });
-      tick.setAttribute('role', 'switch');
-      tick.onchange = () => { engine.setLaw(law.name, tick.checked); draw(); };
-      const name = el('span', { textContent: law.label, style: 'flex:1' });
-      if (law.because) name.title = law.because;
-      // The engine can limit a law to a range of scales, but the app does not
-      // offer it yet: a universal law is universal until the core is settled.
-      row.append(tick, name,
-                 el('span', { className: 'note',
-                   textContent: level === current ? 'local' : 'from ' + level.label }));
-      laws.append(row);
-    }
-  }
-  if (current.missing.length) {
-    laws.append(el('p', { className: 'note', textContent: 'Missing: ' + current.missing.join(', ') }));
-  }
-  box.append(laws);
 
 }
 
@@ -472,6 +497,9 @@ function refreshFields() {
 
 let reach = {};
 let reachOf = null;        // what was changed, for the line under the rail
+let strain = {};           // how each level is coping, measured as it runs
+let strainFrom = 0;        // the clock reading when a dial was last moved
+let strainChecked = 0;     // when it was last worked out
 
 function showReach(owner, key) {
   try {
@@ -485,6 +513,23 @@ function showReach(owner, key) {
     void li.offsetWidth;                 // restart the animation
     li.classList.add('pulse');
   }
+}
+
+// One line on what is coping and what is not, so the colours have words.
+function drawStrainNote() {
+  const node = $('#strain-note');
+  if (!node) return;
+  const named = (kind) => engine.root.descendants()
+    .filter((l) => (strain[l.name] || {}).kind === kind);
+  const failing = named('failing'), straining = named('straining');
+  if (!failing.length && !straining.length) { node.textContent = ''; return; }
+  // Each level with its own reason: one level's trouble is not another's.
+  const say = (level, word) => {
+    const m = strain[level.name];
+    return level.label + ' ' + word + (m.why ? ' (' + m.why + ')' : '');
+  };
+  const parts = failing.map((l) => say(l, 'failing')).concat(straining.map((l) => say(l, 'straining')));
+  node.textContent = parts.join(' · ');
 }
 
 function reachWords(kind, level) {
@@ -815,7 +860,19 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (playing && engine) { engine.step(dt * speed()); sampleTrace(); drawStage(); refreshLive(); checkStep(); $('#clock').textContent = clockText(); }
+  if (playing && engine) {
+    engine.step(dt * speed());
+    sampleTrace(); drawStage(); refreshLive(); checkStep();
+    $('#clock').textContent = clockText();
+    // How each level is coping, worked out a few times a second at most.
+    if (now - strainChecked > 700) {
+      strainChecked = now;
+      const found = engine.strain();
+      const changed = Object.keys(found).some((k) => (strain[k] || {}).kind !== found[k].kind);
+      strain = found;
+      if (changed) { drawRail(); drawStrainNote(); }
+    }
+  }
   requestAnimationFrame(frame);
 }
 
