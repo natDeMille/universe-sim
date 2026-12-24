@@ -78,6 +78,7 @@ function drawStage() {
 
   // The membrane gets its own view: an oscilloscope, not rings.
   if (current.name === 'membrane') { drawScope(svg); return; }
+  if (current.state.dots) { drawParticles(svg); return; }
 
   // Nested rings, one per level down to the one you are on. Clicking a ring
   // zooms out to it; clicking something inside zooms in. There is no page to
@@ -204,6 +205,42 @@ function drawScope(svg) {
   });
 }
 
+// Particles, where the universal laws actually act. When the law that moves
+// them is gone they stop dead, and you can see it rather than read it.
+function drawParticles(svg) {
+  const s = current.state;
+  const box = { x: 230, y: 40, w: 440, h: 360 };
+  const dead = current.status === 'locked';
+
+  svg.append(ns('rect', { ...{ x: box.x, y: box.y, width: box.w, height: box.h },
+    rx: 10, fill: 'var(--stage)', stroke: dead ? 'var(--locked)' : 'var(--line)',
+    'stroke-dasharray': dead ? '6 4' : '' }));
+
+  for (const d of s.dots) {
+    svg.append(ns('circle', {
+      cx: box.x + (d.x / 100) * box.w,
+      cy: box.y + (d.y / 100) * box.h,
+      r: 6,
+      fill: dead ? 'var(--hair)' : '#56B4E9',
+      stroke: dead ? 'var(--locked)' : 'none',
+    }));
+  }
+
+  svg.append(ns('text', { x: box.x, y: 28, 'font-size': 12, fill: dead ? 'var(--locked)' : 'var(--mute)' },
+    dead ? 'nothing is moving: these particles have no law telling them how'
+         : 'thermal motion · speed ' + (s.speed || 0).toFixed(1) + ' at this temperature'));
+
+  if (dead && current.problems.length) {
+    svg.append(ns('text', { x: box.x, y: box.y + box.h + 26, 'font-size': 12, fill: 'var(--locked)' },
+      current.problems[0].reason));
+    svg.append(ns('text', { x: box.x, y: box.y + box.h + 46, 'font-size': 12, fill: 'var(--mute)' },
+      'Everything made of these stops working too.'));
+  } else {
+    svg.append(ns('text', { x: box.x, y: box.y + box.h + 26, 'font-size': 12, fill: 'var(--mute)' },
+      'Warmer means faster. This is what temperature is.'));
+  }
+}
+
 // An accessible tooltip for an SVG group.
 function title(parent, text) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', 'title');
@@ -227,6 +264,9 @@ function ns(tag, attrs, text) {
 function drawInspector() {
   const box = $('#inspector');
   box.replaceChildren();
+
+  const broken = engine.problems();
+  if (broken.length) box.append(problemsCard(broken));
 
   if (mode === 'lessons') box.append(lessonCard());
 
@@ -291,9 +331,15 @@ function drawInspector() {
       const tick = el('input', { type: 'checkbox', checked: law.enabled });
       tick.setAttribute('role', 'switch');
       tick.onchange = () => { engine.setLaw(law.name, tick.checked); draw(); };
-      row.append(tick,
-                 el('span', { textContent: law.label, style: 'flex:1' }),
-                 el('span', { className: 'note', textContent: level === current ? 'local' : 'from ' + level.label }));
+      const reach = law.scales
+        ? 'reaches ' + metres(law.scales.from ?? 0) + ' to ' + metres(law.scales.to ?? Infinity)
+        : '';
+      const name = el('span', { textContent: law.label, style: 'flex:1' });
+      if (law.because) name.title = law.because;
+      row.append(tick, name, reachPicker(law),
+                 el('span', { className: 'note',
+                   textContent: level === current ? 'local' : 'from ' + level.label }));
+      void reach;
       laws.append(row);
     }
   }
@@ -327,6 +373,73 @@ function readings(level) {
     parts.push(key + ' ' + shown);
   }
   return parts.join(' · ');
+}
+
+// How far up the scales a law reaches. "Everywhere", or stopping at one of
+// the levels in this universe: a law can hold up to a body and be absent at
+// anything larger.
+function reachPicker(law) {
+  const pick = el('select', { className: 'reach' });
+  pick.append(el('option', { value: '', textContent: 'everywhere' }));
+  for (const level of levelsInOrder()) {
+    const option = el('option', { value: String(level.scale), textContent: 'up to ' + level.label });
+    if (law.scales && law.scales.to === level.scale) option.selected = true;
+    pick.append(option);
+  }
+  pick.title = 'How far this law reaches';
+  pick.onchange = () => {
+    engine.setLawReach(law.name, pick.value ? { from: 0, to: Number(pick.value) } : null);
+    draw();
+  };
+  return pick;
+}
+
+// ---------------------------------------------------------------- problems
+// What has stopped working, and where each failure starts. Clicking a row
+// takes you to the level the failure came from, not the one reporting it.
+function problemsCard(broken) {
+  const card = el('div', { className: 'card problems' });
+  const locked = broken.filter((b) => b.status === 'locked');
+  card.append(el('div', { className: 'label warn',
+    textContent: locked.length
+      ? locked.length + (locked.length === 1 ? ' level has stopped' : ' levels have stopped')
+      : 'Something is at risk' }));
+
+  // Say it once per cause, naming the levels it took down.
+  const byReason = new Map();
+  for (const entry of broken) {
+    for (const problem of entry.problems) {
+      if (problem.need === 'it is inside' || problem.need === 'it is made of') continue;
+      const key = problem.reason + '|' + (problem.where ? problem.where.name : '');
+      if (!byReason.has(key)) byReason.set(key, { problem, levels: new Set() });
+      byReason.get(key).levels.add(entry.level);
+    }
+  }
+
+  for (const { problem, levels } of byReason.values()) {
+    const row = el('div', { className: 'problem' });
+    row.append(el('div', { className: 'why', textContent: problem.reason }));
+    if (problem.law && problem.law.because) {
+      row.append(el('div', { className: 'note', textContent: problem.law.because }));
+    }
+    row.append(el('div', { className: 'note',
+      textContent: 'stops: ' + [...levels].map((l) => l.label).join(', ') }));
+    if (problem.where) {
+      const go = el('button', { type: 'button', className: 'btn',
+        textContent: 'Go to ' + problem.where.label });
+      go.onclick = () => goTo(problem.where);
+      row.append(go);
+    }
+    card.append(row);
+  }
+
+  if (!byReason.size) {
+    for (const entry of broken.slice(0, 3)) {
+      card.append(el('div', { className: 'problem' },
+        el('div', { className: 'why', textContent: entry.level.label + ': ' + (entry.problems[0]?.reason || '') })));
+    }
+  }
+  return card;
 }
 
 // ----------------------------------------------------------------- lessons

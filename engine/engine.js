@@ -86,11 +86,24 @@ export class Law {
   // provides:  names this law makes true for levels below
   // step:      (level, dt, context) => void   changes the level's state
   //            context is { conditions, below, random, time }
-  constructor({ name, label, requires = [], provides = [], params = {}, step = null, enabled = true }) {
-    Object.assign(this, { name, label, requires, provides, params, step, enabled });
+  // origin:    the level where this law physically acts, by name. An error
+  //            points there: thermodynamics is something particles do.
+  // scales:    { from, to } in metres, the sizes this law reaches. A law can
+  //            hold all the way up to a body and stop short of a society.
+  // because:   one line on what stops being possible without it.
+  constructor({ name, label, requires = [], provides = [], params = {}, step = null, enabled = true,
+                origin = null, scales = null, because = null }) {
+    Object.assign(this, { name, label, requires, provides, params, step, enabled, origin, scales, because });
   }
 
   setEnabled(on) { this.enabled = !!on; return this; }
+
+  // Does this law reach the size this level is?
+  actsAt(level) {
+    if (!this.scales) return true;
+    const { from = 0, to = Infinity } = this.scales;
+    return level.scale >= from && level.scale <= to;
+  }
 }
 
 // ---------------------------------------------------------------------- level
@@ -107,10 +120,14 @@ export class Level {
   // before/after: run around the laws on every substep. A law can be switched
   //             off, so anything that must always happen (adding up what the
   //             laws did, moving the state forward) belongs here, not in a law.
+  // requiresBelow: names of levels inside this one that have to be working.
+  //            A brain with no working neurons is not a brain, so a failure
+  //            deep down climbs back up instead of stopping where it started.
   constructor({ name, label, scale, timestep = Infinity, laws = [], conditions = {},
-                requires = [], state = {}, summarise = null, draw = null,
+                requires = [], requiresBelow = [], state = {}, summarise = null, draw = null,
                 before = null, after = null }) {
-    Object.assign(this, { name, label, scale, timestep, laws, requires, state, draw, before, after });
+    Object.assign(this, { name, label, scale, timestep, laws, requires, requiresBelow,
+                          state, draw, before, after });
     this.conditions = {};
     for (const [key, value] of Object.entries(conditions)) this.conditions[key] = asQuantity(value);
     this.summarise = summarise || (() => ({}));
@@ -118,6 +135,7 @@ export class Level {
     this.parent = null;
     this.status = 'ok';     // ok | at-risk | locked
     this.missing = [];
+    this.problems = [];     // why, in words a person can follow
     this.summary = {};      // filled after each step, read by the level above
   }
 
@@ -141,10 +159,37 @@ export class Level {
   }
 
   // Everything available here: condition names plus what enabled laws provide.
+  // The top of the tree this level is in.
+  root() { let l = this; while (l.parent) l = l.parent; return l; }
+
+  // Every name some law in this universe provides. These are capabilities,
+  // not values: a condition called "temperature" is a number someone typed,
+  // and it cannot stand in for the law that makes temperature mean anything.
+  capabilities() {
+    const names = new Set();
+    for (const level of this.root().descendants()) {
+      for (const law of level.laws) for (const p of law.provides) names.add(p);
+    }
+    return names;
+  }
+
+  // Laws anywhere in this universe that offer a name, with the level each
+  // one is attached to. Used to say why something is missing.
+  providersOf(name) {
+    const out = [];
+    for (const level of this.root().descendants()) {
+      for (const law of level.laws) if (law.provides.includes(name)) out.push({ law, level });
+    }
+    return out;
+  }
+
   available() {
-    const names = new Set(Object.keys(this.effectiveConditions()));
+    const caps = this.capabilities();
+    const names = new Set(Object.keys(this.effectiveConditions()).filter((k) => !caps.has(k)));
     for (let l = this; l; l = l.parent) {
-      for (const law of l.laws) if (law.enabled) for (const p of law.provides) names.add(p);
+      for (const law of l.laws) {
+        if (law.enabled && law.actsAt(this)) for (const p of law.provides) names.add(p);
+      }
     }
     return names;
   }
@@ -207,20 +252,91 @@ export class Engine {
   // missing is locked; a level under a locked one is locked too; a level whose
   // laws are short of something is at risk.
   check(level = this.root, parentLocked = false) {
+    const top = level === this.root;
+    void parentLocked;
     const have = level.available();
-    const missing = level.requires.filter((r) => !have.has(r));
-    const lawsShort = level.laws
-      .filter((law) => law.enabled)
-      .flatMap((law) => law.requires.filter((r) => !have.has(r)));
+    const problems = [];
 
+    const missing = level.requires.filter((r) => !have.has(r));
+    for (const name of missing) problems.push(this.whyMissing(level, name, 'this level needs'));
+
+    const lawsShort = [];
+    for (const law of level.laws) {
+      if (!law.enabled || !law.actsAt(level)) continue;
+      for (const name of law.requires) {
+        if (have.has(name)) continue;
+        lawsShort.push(name);
+        problems.push(this.whyMissing(level, name, law.label + ' needs'));
+      }
+    }
+
+    // A level stands on its own requirements. If a law stops reaching the
+    // scale a society lives at, the society stops while the people in it
+    // carry on: that is what isolating an effect means. Whatever a level
+    // genuinely got from above is already missing from available().
     level.missing = [...new Set(missing.concat(lawsShort))];
-    level.status = (parentLocked || missing.length) ? 'locked' : (lawsShort.length ? 'at-risk' : 'ok');
+    level.problems = problems;
+    level.status = missing.length ? 'locked' : (lawsShort.length ? 'at-risk' : 'ok');
 
     for (const child of level.children) this.check(child, level.status === 'locked');
-    if (level === this.root) this.emit('checked');
+
+    // Now back up the way we came: a level that needs something inside it to
+    // work cannot keep working when that thing stops.
+    if (top) this.checkUpward(this.root);
+    if (top) this.emit('checked');
     return level.status;
   }
 
+  // A failure deep down climbs: the membrane needs its channel proteins, the
+  // neuron needs its membrane, the brain needs its neurons.
+  checkUpward(level) {
+    for (const child of level.children) this.checkUpward(child);
+    for (const name of level.requiresBelow) {
+      const inside = level.descendants().find((l) => l.name === name);
+      if (!inside || inside.status !== 'locked') continue;
+      level.status = 'locked';
+      if (!level.problems.some((p) => p.where === inside && p.need === 'it is made of')) {
+        level.problems.push({ name, need: 'it is made of', where: inside, law: null,
+                              reason: inside.label + ' has stopped working, and this is made of it' });
+      }
+    }
+  }
+
+  // Why a name is not available here, said plainly, and where to go to see it.
+  whyMissing(level, name, need) {
+    const providers = level.providersOf(name);
+    if (!providers.length) {
+      return { name, need, where: null, law: null, reason: 'nothing in this universe provides ' + name };
+    }
+    const off = providers.find(({ law }) => !law.enabled);
+    if (off) {
+      const where = off.law.origin ? level.root().descendants().find((l) => l.name === off.law.origin) : off.level;
+      return { name, need, where: where || off.level, law: off.law,
+               reason: off.law.label + ' is switched off' };
+    }
+    const outOfReach = providers.find(({ law }) => !law.actsAt(level));
+    if (outOfReach) {
+      const where = outOfReach.law.origin
+        ? level.root().descendants().find((l) => l.name === outOfReach.law.origin)
+        : outOfReach.level;
+      return { name, need, where: where || outOfReach.level, law: outOfReach.law,
+               reason: outOfReach.law.label + ' does not reach this scale' };
+    }
+    return { name, need, where: providers[0].level, law: providers[0].law, reason: name + ' is not available here' };
+  }
+
+  // Everything that is broken, and where each failure starts. The level the
+  // problem points at is the one to go and look at.
+  problems() {
+    const out = [];
+    for (const level of this.root.descendants()) {
+      if (level.status === 'ok') continue;
+      out.push({ level, status: level.status, problems: level.problems });
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- running
   // Advance everything by dt seconds. A level with a finer timestep is run
   // several times, so slow maths and fast maths can share one simulation.
   // Children step after their parent, so a level always sees the conditions
@@ -244,7 +360,9 @@ export class Engine {
       };
       for (let i = 0; i < substeps; i++) {
         if (level.before) level.before(level, sub, context);
-        for (const law of level.laws) if (law.enabled && law.step) law.step(level, sub, context);
+        for (const law of level.laws) {
+          if (law.enabled && law.step && law.actsAt(level)) law.step(level, sub, context);
+        }
         if (level.after) level.after(level, sub, context);
       }
     }
@@ -262,6 +380,19 @@ export class Engine {
     this.check();
     this.emit('conditions', { level, key });
     return level.conditions[key];
+  }
+
+  // How far a law reaches. Pass null for everywhere, or { from, to } in
+  // metres: a law can hold at every scale up to a body and be absent above it.
+  setLawReach(lawName, scales) {
+    let found = null;
+    for (const level of this.root.descendants()) {
+      for (const law of level.laws) if (law.name === lawName) { law.scales = scales; found = law; }
+    }
+    if (!found) throw new Error('no law named ' + lawName);
+    this.check();
+    this.emit('laws', { law: found });
+    return found;
   }
 
   // Switch a law on or off, wherever it sits. This is "see what survives".

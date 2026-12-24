@@ -61,16 +61,22 @@ function afterMembrane(level, dt, { conditions }) {
 // side can disagree about which laws are switched on.
 function makeLaws() {
   return {
+    // Thermodynamics is something particles do, so that is where it acts and
+    // where an error about it points. Everything larger inherits it.
     thermodynamics: new Law({
       name: 'thermodynamics',
       label: 'Thermodynamics',
       provides: ['temperature', 'heat'],
+      origin: 'particles',
+      because: 'Without it nothing has a temperature, so nothing moves, mixes or reacts.',
     }),
 
     electromagnetism: new Law({
       name: 'electromagnetism',
       label: 'Electromagnetism',
       provides: ['charge', 'voltage'],
+      origin: 'particles',
+      because: 'Without it there is no charge, so no voltage across any membrane.',
     }),
 
     diffusion: new Law({
@@ -78,6 +84,34 @@ function makeLaws() {
       label: 'Diffusion',
       requires: ['temperature'],
       provides: ['concentration-gradients'],
+      origin: 'particles',
+      because: 'Without it nothing spreads out, so no gradient can build or be spent.',
+    }),
+
+    // What thermodynamics looks like where it happens: particles carrying
+    // energy around. Switch thermodynamics off and this stops dead, which is
+    // the thing you can watch.
+    thermalMotion: new Law({
+      name: 'thermal-motion',
+      label: 'Thermal motion',
+      requires: ['temperature'],
+      provides: ['thermal-motion'],
+      step(level, dt, { conditions, random }) {
+        const speed = Math.sqrt(Math.max(0, conditions.temperature) / 310) * 60;
+        for (const d of level.state.dots) {
+          d.x += d.vx * speed * dt;
+          d.y += d.vy * speed * dt;
+          if (d.x < 0 || d.x > 100) { d.vx *= -1; d.x = Math.max(0, Math.min(100, d.x)); }
+          if (d.y < 0 || d.y > 100) { d.vy *= -1; d.y = Math.max(0, Math.min(100, d.y)); }
+          // A knock from a neighbour now and then, so it never looks like a
+          // clockwork loop.
+          if (random() < 0.02 * dt * 60) {
+            const a = random() * Math.PI * 2;
+            d.vx = Math.cos(a); d.vy = Math.sin(a);
+          }
+        }
+        level.state.speed = speed;
+      },
     }),
 
     // --- the membrane. Each law is one part of it, and each can be switched
@@ -209,6 +243,7 @@ export function build() {
   const brain = body.add(new Level({
     name: 'brain', label: 'Brain', scale: 0.15,
     requires: ['temperature', 'iron'],
+    requiresBelow: ['neuron'],
     timestep: 0.05,
     state: { myelin: 0.3, speed: 0, firing: 0 },
     laws: [law.myelination, law.conduction],
@@ -218,6 +253,7 @@ export function build() {
   const neuron = brain.add(new Level({
     name: 'neuron', label: 'Neuron', scale: 2e-5,
     requires: ['voltage', 'temperature'],
+    requiresBelow: ['membrane'],
     timestep: 0.001,
     state: { rate: 0, voltage: -70 },
     laws: [law.firing],
@@ -227,6 +263,7 @@ export function build() {
   const membrane = neuron.add(new Level({
     name: 'membrane', label: 'Membrane', scale: 1e-7,
     requires: ['voltage', 'temperature', 'concentration-gradients'],
+    requiresBelow: ['protein'],
     timestep: 2.5e-5,            // 0.025 ms, the step NeuroSim uses
     conditions: {
       stim: q(0, 'uA/cm2', { min: -20, max: 40, label: 'Electrode current' }),
@@ -238,12 +275,34 @@ export function build() {
     summarise: (l) => ({ V: l.state.V, rate: l.state.rate, spikes: l.state.spikes }),
   }));
 
-  membrane.add(new Level({
+  const protein = membrane.add(new Level({
     name: 'protein', label: 'Channel protein', scale: 5e-9,
-    requires: ['temperature', 'ion-gradients'],
+    // The protein is still there when the gradients run down; it just has
+    // less to work with. That is a law going at risk, not a level stopping.
+    requires: ['temperature'],
+    requiresBelow: ['particles'],
     timestep: 2.5e-5,
     state: { open: 0 },
     summarise: (l) => ({ open: l.state.open }),
+  }));
+
+  // The smallest thing this pack models, and where the universal laws
+  // actually act. Watching these stop is watching a law be taken away.
+  protein.add(new Level({
+    name: 'particles', label: 'Particles', scale: 1e-10,
+    // Particles with no thermal motion are not doing anything, and a channel
+    // protein opens because its parts are being knocked about.
+    requires: ['temperature', 'thermal-motion'],
+    timestep: 0.002,
+    laws: [law.thermalMotion],
+    state: {
+      speed: 0,
+      dots: Array.from({ length: 24 }, (_, i) => {
+        const a = (i / 24) * Math.PI * 2;
+        return { x: 10 + (i * 37) % 80, y: 10 + (i * 61) % 80, vx: Math.cos(a), vy: Math.sin(a) };
+      }),
+    },
+    summarise: (l) => ({ speed: l.state.speed }),
   }));
 
   return universe;

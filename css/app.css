@@ -109,3 +109,15 @@ ul.levels .scale { color: var(--mute); font-size: 12px; }
 .check { color: var(--mute); font-size: 13px; }
 .check.done { color: var(--ok); font-weight: 600; }
 .btn.primary { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-ink); }
+
+/* What has stopped working */
+.card.problems { border-color: var(--locked); }
+.label.warn { color: var(--locked); }
+.problem { padding: 6px 0; border-top: 1px solid var(--hair); }
+.problem:first-of-type { border-top: 0; }
+.problem .why { color: var(--ink); font-weight: 600; }
+.problem .btn { margin-top: 6px; }
+
+select.reach { background: var(--field); color: var(--mute); border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 4px; font: inherit; font-size: 12px; max-width: 130px; }
+select.reach:hover { color: var(--body); border-color: var(--accent); }

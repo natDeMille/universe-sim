@@ -119,12 +119,24 @@ test('a law short of something leaves its level at risk, not locked', () => {
   e.setLaw('sun', false);
   eq(plant.status, 'at-risk', 'the level still exists, it just cannot do that one thing');
 });
-test('everything under a locked level is locked too', () => {
+test('a level inside a broken one breaks only if it needed the same thing', () => {
+  // Electromagnetism is what the cell needs, and the level inside it needs
+  // it too, so both stop.
   const { universe, cell } = build();
-  const deeper = cell.add(new Level({ name: 'deeper', label: 'Deeper', scale: 1e-9 }));
+  const deeper = cell.add(new Level({ name: 'deeper', label: 'Deeper', scale: 1e-9, requires: ['voltage'] }));
   const e = new Engine(universe);
   e.setLaw('em', false);
-  eq(deeper.status, 'locked');
+  eq(deeper.status, 'locked', 'the level inside needed voltage too');
+});
+test('a level that needs nothing from above keeps going when its container stops', () => {
+  // This is how an effect is isolated: a society can stop working while the
+  // people in it carry on.
+  const { universe, cell } = build();
+  const alone = cell.add(new Level({ name: 'alone', label: 'Alone', scale: 1e-9 }));
+  const e = new Engine(universe);
+  e.setLaw('em', false);
+  eq(cell.status, 'locked', 'the cell');
+  eq(alone.status, 'ok', 'the level inside it that needed nothing');
 });
 test('a locked level does not run', () => {
   const { universe, cell } = build();
@@ -294,6 +306,65 @@ test('listeners hear about changes', () => {
   if (!heard.includes('conditions') || !heard.includes('stepped') || !heard.includes('laws')) {
     throw new Error('missed an event: ' + heard.join(', '));
   }
+});
+
+console.log('\ncollapse');
+test('a condition cannot stand in for the law of the same name', () => {
+  // The universe sets a temperature AND a law provides temperature. Switching
+  // the law off must break things, whatever number is typed in the box.
+  const { universe, thermo } = build();
+  const engine = new Engine(universe);
+  thermo.setEnabled(false);
+  engine.check();
+  eq(engine.root.find('body').status, 'locked', 'the body with no thermodynamics');
+});
+test('an error says what is switched off and where it acts', () => {
+  const { universe, thermo } = build();
+  thermo.origin = 'cell';
+  const engine = new Engine(universe);
+  thermo.setEnabled(false);
+  engine.check();
+  const problem = engine.root.find('body').problems[0];
+  eq(problem.reason, 'Thermodynamics is switched off', 'the reason');
+  eq(problem.where.name, 'cell', 'where it starts');
+});
+test('a law can be given a range of scales and stop short of the big ones', () => {
+  const { universe, em } = build();
+  em.scales = { from: 0, to: 1 };          // up to a metre, no further
+  const engine = new Engine(universe);
+  engine.check();
+  eq(engine.root.find('cell').status, 'ok', 'a cell is small enough');
+  const bigger = new Level({ name: 'society', label: 'Society', scale: 1e6, requires: ['voltage'] });
+  universe.add(bigger);
+  engine.check();
+  eq(bigger.status, 'locked', 'a society is out of its reach');
+  eq(bigger.problems[0].reason, 'Electromagnetism does not reach this scale', 'the reason');
+});
+test('a law out of reach does not run either', () => {
+  const { universe, fast } = build();
+  fast.scales = { from: 1, to: Infinity };   // far bigger than the cell
+  const engine = new Engine(universe);
+  engine.step(1);
+  eq(engine.root.find('cell').state.v, 0, 'the cell ran a law that does not reach it');
+});
+test('a failure inside climbs to what is made of it', () => {
+  const { universe, body, cell, em } = build();
+  body.requiresBelow = ['cell'];
+  const engine = new Engine(universe);
+  em.setEnabled(false);
+  engine.check();
+  eq(cell.status, 'locked', 'the cell');
+  eq(body.status, 'locked', 'the body it is part of');
+  eq(body.problems.some((p) => p.need === 'it is made of'), true, 'the body says why');
+});
+test('problems() lists everything broken, with where each starts', () => {
+  const { universe, thermo } = build();
+  const engine = new Engine(universe);
+  thermo.setEnabled(false);
+  engine.check();
+  const broken = engine.problems();
+  eq(broken.length > 0, true, 'nothing reported');
+  eq(broken.every((b) => b.problems.length > 0), true, 'a broken level with no reason');
 });
 
 console.log('\nthe chain');
