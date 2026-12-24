@@ -1,7 +1,7 @@
 // Tests for the engine. Run them with:  node engine/engine.test.mjs
 // They use no libraries, so there is nothing to install.
 
-import { Engine, Level, Law, Quantity, q, makeRandom } from './engine.js';
+import { Engine, Level, Law, Quantity, Store, q, makeRandom } from './engine.js';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -15,6 +15,7 @@ function eq(a, b, msg = '') {
 function close(a, b, tol = 1e-6, msg = '') {
   if (Math.abs(a - b) > tol) throw new Error((msg ? msg + ': ' : '') + a + ' is not within ' + tol + ' of ' + b);
 }
+function ok(cond, msg = '') { if (!cond) throw new Error(msg || 'expected true'); }
 function throws(fn, msg = '') {
   try { fn(); } catch { return; }
   throw new Error((msg ? msg + ': ' : '') + 'expected it to throw');
@@ -375,6 +376,108 @@ test('problems() lists everything broken, with where each starts', () => {
   eq(broken.length > 0, true, 'nothing reported');
   eq(broken.every((b) => b.problems.length > 0), true, 'a broken level with no reason');
 });
+
+console.log('\nstores, boundaries and balance');
+{
+  // Two boxes, one inside the other, with heat able to cross between them.
+  const warm = () => {
+    const outside = new Level({
+      name: 'outside', label: 'Outside', scale: 100,
+      conditions: { temperature: q(10, 'C') },
+      laws: [new Law({ name: 'thermodynamics', label: 'Thermodynamics', provides: ['temperature'] })],
+    });
+    const box = outside.add(new Level({
+      name: 'box', label: 'Box', scale: 1,
+      conditions: { temperature: q(40, 'C') },
+      stores: { heat: new Store({ drives: 'temperature', capacity: 1000, conductance: 2, law: 'thermodynamics' }) },
+    }));
+    return { outside, box, engine: new Engine(outside) };
+  };
+
+  test('a store starts holding what its value says', () => {
+    const { box } = warm();
+    close(box.stores.heat.amount, 313.15 * 1000, 1, 'the store does not match 40 C');
+  });
+
+  test('a value is worked out from its store, not typed in', () => {
+    const { box, engine } = warm();
+    ok(box.modeOf('temperature') === 'worked', 'the box should work its temperature out');
+    engine.step(10);
+    ok(box.conditionValues().temperature < 313.15, 'a warm box next to cold air did not cool');
+  });
+
+  test('heat goes from hot to cold, so a warm box cools toward the air', () => {
+    const { box, engine } = warm();
+    for (let i = 0; i < 6000; i++) engine.step(1);
+    close(box.conditionValues().temperature - 273.15, 10, 0.5, 'the box did not settle at the air temperature');
+  });
+
+  test('each flow is worked out once and both sides get the same number', () => {
+    const { box, engine } = warm();
+    engine.step(1);
+    close(box.stores.heat.lastFlowOut, 2 * 30, 0.5, 'flow out is not conductance times the difference');
+  });
+
+  test('the books balance even when levels run at different speeds', () => {
+    const { outside, box, engine } = warm();
+    box.timestep = 1e-3;              // the box runs a thousand times per step
+    outside.timestep = Infinity;
+    for (let i = 0; i < 50; i++) engine.step(1);
+    const l = engine.ledger;
+    ok(Math.abs(l.in + l.held - l.out - l.stored) < Math.abs(l.moved) * 1e-9,
+       'heat in, heat out and heat stored do not match');
+  });
+
+  test('a held level keeps its value and says what holding it cost', () => {
+    const { box, engine } = warm();
+    engine.setMode('box', 'temperature', 'held');
+    engine.step(1);
+    close(box.conditionValues().temperature - 273.15, 40, 1e-9, 'a held box drifted');
+    close(box.stores.heat.held, 2 * 30, 0.5, 'holding it should cost what is leaking out');
+  });
+
+  test('a shared value comes from the level around it', () => {
+    const { outside, box, engine } = warm();
+    engine.setMode('box', 'temperature', 'shared');
+    ok(box.modeOf('temperature') === 'shared', 'the box is not sharing');
+    engine.set('outside', 'temperature', 30);
+    close(box.conditionValues().temperature, outside.conditionValues().temperature, 1e-9,
+         'the box did not take the temperature around it');
+  });
+
+  test('switching the law off stops the flow', () => {
+    const { box, engine } = warm();
+    engine.setLaw('thermodynamics', false);
+    const before = box.stores.heat.amount;
+    engine.step(100);
+    close(box.stores.heat.amount, before, 1e-6, 'heat moved with thermodynamics switched off');
+  });
+
+  test('a source adds energy and the ledger counts it', () => {
+    const { box, engine } = warm();
+    box.stores.heat.source = 500;
+    engine.step(1);
+    close(engine.ledger.in, 500, 1e-6, 'the source was not counted');
+  });
+
+  test('rewind puts a store back where it was', () => {
+    const { box, engine } = warm();
+    engine.step(1);
+    const was = box.stores.heat.amount;
+    engine.step(1); engine.step(1);
+    engine.rewind(2);
+    close(box.stores.heat.amount, was, 1e-6, 'the store did not go back');
+  });
+
+  test('a universe saves and loads what its stores hold', () => {
+    const a = warm();
+    for (let i = 0; i < 20; i++) a.engine.step(1);
+    const saved = JSON.parse(JSON.stringify(a.engine.save()));
+    const b = warm();
+    b.engine.load(saved);
+    close(b.box.stores.heat.amount, a.box.stores.heat.amount, 1e-6, 'the store did not come back');
+  });
+}
 
 console.log('\nthe chain');
 test('the chain runs from the top down through the level you are on', () => {

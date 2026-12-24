@@ -27,6 +27,8 @@ const CONVERSIONS = {
   V:   { si: 'V', to: (v) => v, from: (v) => v },
   mM:  { si: 'mM', to: (v) => v, from: (v) => v },
   Hz:  { si: 'Hz', to: (v) => v, from: (v) => v },
+  W:   { si: 'W', to: (v) => v, from: (v) => v },
+  'W/m2': { si: 'W/m2', to: (v) => v, from: (v) => v },
   'm/s': { si: 'm/s', to: (v) => v, from: (v) => v },
   // Current per unit area, as a membrane is always measured.
   'uA/cm2': { si: 'uA/cm2', to: (v) => v, from: (v) => v },
@@ -54,6 +56,15 @@ export class Quantity {
     return new Quantity(clamped, this.unit, { min: this.min, max: this.max, label: this.label });
   }
 
+  // The same quantity holding an SI value. Worked-out values are not clamped:
+  // a body on its way to 42 C must be allowed to say so, even if the slider
+  // beside it only goes to 45.
+  withSI(si, { clamp = true } = {}) {
+    const value = CONVERSIONS[this.unit].from(si);
+    if (clamp) return this.withValue(value);
+    return new Quantity(value, this.unit, { min: this.min, max: this.max, label: this.label });
+  }
+
   toJSON() { return { value: this.value, unit: this.unit, min: this.min, max: this.max, label: this.label }; }
   static fromJSON(o) { return new Quantity(o.value, o.unit, o); }
 }
@@ -76,6 +87,56 @@ export function makeRandom(seed = 1) {
   next.seed = seed;
   return next;
 }
+
+// ---------------------------------------------------------------------- store
+//
+// A store holds an amount of something real: heat in joules, matter in moles,
+// charge in coulombs. The level's driver (temperature, concentration, voltage)
+// is worked out from how much it holds and how big it is, which is why a body
+// and the Earth can obey one law and still be at different temperatures.
+//
+// Stores never move anything themselves. The engine works each flow out once,
+// at the boundary between two levels, and hands it to both sides. If both
+// sides worked out the same flow for themselves, energy would appear from
+// nowhere whenever they ran at different speeds.
+
+export class Store {
+  // kind:        heat | matter | charge; two levels only exchange the same kind
+  // drives:      the condition worked out from it, e.g. temperature
+  // amount:      how much it holds, in SI (J, mol, C)
+  // capacity:    how much it takes to raise the driver by one, e.g. J per K
+  // source:      steady input, per second. Sunlight, food, metabolism
+  // conductance: how easily it passes to the level around it, per unit
+  //              difference. flow = conductance x difference
+  // flow:        for a boundary that is not a straight line, such as a surface
+  //              radiating to space. (here, there, ctx) => flow out, in SI
+  // law:         the law this flow belongs to. Switch that law off and the
+  //              flow stops, which is the whole point of switching it off
+  constructor({ kind = 'heat', drives = 'temperature', amount = null, capacity = 1,
+                source = 0, conductance = 0, flow = null, law = null } = {}) {
+    Object.assign(this, { kind, drives, amount, capacity, source, conductance, flow, law });
+    this.held = 0;        // what a thermostat had to put in, per second
+    this.lastFlowOut = 0; // what crossed the boundary last step, per second
+    this.lastSource = 0;  // what came in from outside, per second
+  }
+
+  // What comes in from outside the tree, per second. Sunlight depends on the
+  // level's own settings, so a source may be worked out rather than fixed.
+  sourceAt(ctx = {}) {
+    const value = typeof this.source === 'function' ? this.source(ctx.level, ctx) : this.source;
+    return Number.isFinite(value) ? value : 0;
+  }
+
+  // What leaves this level for the one around it, per second. Positive is out.
+  flowOut(here, there, ctx = {}) {
+    if (this.flow) return this.flow(here, there, ctx);
+    return this.conductance * (here - there);
+  }
+
+  toJSON() { return { amount: this.amount, held: this.held, lastFlowOut: this.lastFlowOut }; }
+}
+
+export const store = (opts) => new Store(opts);
 
 // ------------------------------------------------------------------------ law
 
@@ -123,11 +184,20 @@ export class Level {
   // requiresBelow: names of levels inside this one that have to be working.
   //            A brain with no working neurons is not a brain, so a failure
   //            deep down climbs back up instead of stopping where it started.
+  // stores: what this level holds of something real, by kind. A level with a
+  //         heat store works its own temperature out instead of being told it.
+  // modes:  overrides how a condition is decided here. A body has a heat store
+  //         and is still 'held' at 37 C, because a thermostat holds it there,
+  //         and the engine records what that costs.
   constructor({ name, label, scale, timestep = Infinity, laws = [], conditions = {},
                 requires = [], requiresBelow = [], state = {}, summarise = null, draw = null,
-                before = null, after = null }) {
+                before = null, after = null, stores = {}, modes = {} }) {
     Object.assign(this, { name, label, scale, timestep, laws, requires, requiresBelow,
-                          state, draw, before, after });
+                          state, draw, before, after, modes });
+    this.stores = {};
+    for (const [kind, value] of Object.entries(stores)) {
+      this.stores[kind] = value instanceof Store ? value : new Store(Object.assign({ kind }, value));
+    }
     this.conditions = {};
     for (const [key, value] of Object.entries(conditions)) this.conditions[key] = asQuantity(value);
     this.summarise = summarise || (() => ({}));
@@ -150,6 +220,29 @@ export class Level {
   effectiveConditions() {
     const inherited = this.parent ? this.parent.effectiveConditions() : {};
     return Object.assign({}, inherited, this.conditions);
+  }
+
+  // How this level gets one of its values. Three ways, and only the first is
+  // new: worked out from a store, shared with the level around it because it
+  // is the same stuff, or held fixed by a person or a thermostat.
+  modeOf(key) {
+    const set = this.modes[key];
+    if (typeof set === 'function') return set(this);
+    if (set) return set;
+    for (const st of Object.values(this.stores)) if (st.drives === key) return 'worked';
+    if (this.conditions[key]) return 'held';
+    return 'shared';
+  }
+
+  // True when something in the pack decides this, not the person: a body is
+  // held at 37 C by its thermostat, and the way to change that is to switch
+  // the thermostat off, not to overrule the setting.
+  modeIsAutomatic(key) { return typeof this.modes[key] === 'function'; }
+
+  // The store that works out this value here, if there is one.
+  storeFor(key) {
+    for (const st of Object.values(this.stores)) if (st.drives === key) return st;
+    return null;
   }
 
   // The same, as plain SI numbers, which is what a law's maths wants.
@@ -243,7 +336,10 @@ export class Engine {
     this.listeners = [];
     this.historyLimit = history;  // frames kept for rewind
     this.history = [];
+    // What crossed the boundaries last step, and whether the books balanced.
+    this.ledger = { in: 0, out: 0, held: 0, moved: 0, stored: 0, error: 0 };
     this.check();
+    this.initStores();
   }
 
   on(fn) { this.listeners.push(fn); return () => { this.listeners = this.listeners.filter((f) => f !== fn); }; }
@@ -345,6 +441,7 @@ export class Engine {
   step(dt) {
     this.time += dt;
     this.stepLevel(this.root, dt);
+    this.exchange(dt);
     this.remember();
     this.emit('stepped');
   }
@@ -376,16 +473,178 @@ export class Engine {
     level.summary = level.summarise(level) || {};
   }
 
+  // ------------------------------------------------------------- boundaries
+  //
+  // Move what is real across the boundaries between levels, once each, then
+  // work out the values that follow from it. Heat goes from hot to cold, so a
+  // warm body sends heat out to the Earth around it, not the other way.
+  //
+  // This runs once per engine step, not once per substep, for the same reason
+  // each flow is worked out once: two levels running at different speeds must
+  // still agree about how much crossed between them.
+  exchange(dt) {
+    const stores = [];
+    for (const level of this.root.descendants()) {
+      for (const [kind, st] of Object.entries(level.stores)) {
+        if (st.amount === null) st.amount = this.startingAmount(level, st);
+        stores.push({ level, kind, store: st });
+      }
+    }
+    if (!stores.length || dt <= 0) return this.ledger;
+
+    const ledger = { in: 0, out: 0, held: 0, moved: 0 };
+    const before = stores.reduce((sum, e) => sum + e.store.amount, 0);
+    const change = new Map(stores.map((e) => [e.store, 0]));
+    const add = (st, joules) => change.set(st, (change.get(st) || 0) + joules);
+
+    // Sources: where new energy comes in. Sunlight, food, a beating heart.
+    for (const { level, store: st } of stores) {
+      if (!this.flows(level, st)) continue;
+      const watts = st.sourceAt({ level, dt });
+      if (watts) { add(st, watts * dt); ledger.in += watts * dt; st.lastSource = watts; }
+      else st.lastSource = 0;
+    }
+
+    // Boundaries: each one worked out once, taken from one side, given to the
+    // other. A partner that holds no store of this kind is the outside world
+    // (space, or a room held at a temperature), so what crosses leaves here.
+    for (const { level, kind, store: st } of stores) {
+      st.lastFlowOut = 0;
+      if (!level.parent || !this.flows(level, st)) continue;
+      const here = this.driverOf(level, st.drives);
+      const there = this.driverOf(level.parent, st.drives);
+      if (here === null || there === null) continue;
+      const watts = st.flowOut(here, there, { level, partner: level.parent, dt });
+      if (!Number.isFinite(watts) || watts === 0) continue;
+      const moved = watts * dt;
+      st.lastFlowOut = watts;
+      add(st, -moved);
+      const partner = level.parent.stores[kind];
+      if (partner && this.flows(level.parent, partner)) add(partner, moved);
+      else ledger.out += moved;
+      ledger.moved += Math.abs(moved);
+    }
+
+    // Apply, then let each value follow from what its store now holds. A level
+    // that is held keeps its value, and the engine records what holding it
+    // took: that is the thermostat, and it is honest about its cost.
+    for (const { level, store: st, kind } of stores) {
+      st.amount += change.get(st) || 0;
+      void kind;
+      if (level.modeOf(st.drives) === 'held') {
+        const target = this.driverOf(level, st.drives);
+        if (target !== null) {
+          const needed = target * st.capacity;
+          st.held = (needed - st.amount) / dt;
+          ledger.held += needed - st.amount;
+          st.amount = needed;
+        }
+      } else {
+        st.held = 0;
+        this.writeDriver(level, st);
+      }
+    }
+
+    const after = stores.reduce((sum, e) => sum + e.store.amount, 0);
+    ledger.stored = after - before;
+    // What came in, plus what a thermostat put in, less what left, must be
+    // what is now stored. If this ever drifts, a flow has been counted twice.
+    ledger.error = ledger.in + ledger.held - ledger.out - ledger.stored;
+    this.ledger = ledger;
+    return ledger;
+  }
+
+  // Does anything cross here? Not from a level that cannot run, and not when
+  // the law this flow belongs to has been switched off.
+  flows(level, store) {
+    if (level.status === 'locked') return false;
+    if (!store.law) return true;
+    for (const l of this.root.descendants()) {
+      for (const law of l.laws) if (law.name === store.law) return law.enabled && law.actsAt(level);
+    }
+    return true;
+  }
+
+  // The value that drives a flow here, in SI, or null if there is none.
+  driverOf(level, key) {
+    const cond = level.effectiveConditions()[key];
+    return cond ? cond.si : null;
+  }
+
+  // Fill every store so that it matches the value its level starts at. Done
+  // once, when the universe opens, so nothing is ever holding nothing.
+  initStores() {
+    for (const level of this.root.descendants()) {
+      for (const st of Object.values(level.stores)) {
+        if (st.amount === null) st.amount = this.startingAmount(level, st);
+      }
+    }
+  }
+
+  // How much a store must hold to match the value the level starts at.
+  startingAmount(level, store) {
+    const driver = this.driverOf(level, store.drives);
+    return driver === null ? 0 : driver * store.capacity;
+  }
+
+  // Write a worked-out value back as the level's own condition, in whatever
+  // unit that condition is kept in.
+  writeDriver(level, store) {
+    const si = store.amount / store.capacity;
+    if (!Number.isFinite(si)) return;
+    const own = level.conditions[store.drives];
+    const base = own || level.effectiveConditions()[store.drives];
+    if (!base) return;
+    level.conditions[store.drives] = base.withSI(si, { clamp: false });
+  }
+
   // Change a condition. Pass a plain number in the condition's own unit.
   set(levelName, key, value) {
     const level = this.root.find(levelName);
     if (!level) throw new Error('no level named ' + levelName);
     const existing = level.conditions[key] || level.effectiveConditions()[key];
     if (!existing) throw new Error('no condition named ' + key);
+    // A worked-out value is the engine's answer, not a setting. Typing over it
+    // would be rubbed out on the next step, so say so instead: to choose the
+    // value here, hold it.
+    if (level.modeOf(key) === 'worked') {
+      throw new Error(level.label + ' works ' + key + ' out from what it holds. Hold it to set it.');
+    }
     level.conditions[key] = existing.withValue(value);
     this.check();
     this.emit('conditions', { level, key });
     return level.conditions[key];
+  }
+
+  // Hold a value where it is, or at a value you choose. On a level with a
+  // store this is a thermostat: the engine keeps the value and records what
+  // holding it took.
+  hold(levelName, key, value = null) {
+    const level = this.root.find(levelName);
+    if (!level) throw new Error('no level named ' + levelName);
+    const base = level.conditions[key] || level.effectiveConditions()[key];
+    if (!base) throw new Error('no condition named ' + key);
+    level.conditions[key] = value === null ? base : base.withValue(value);
+    level.modes[key] = 'held';
+    this.check();
+    this.emit('conditions', { level, key });
+    return level.conditions[key];
+  }
+
+  // Change how a level gets one of its values: worked out from its store,
+  // shared with the level around it, or held where it is.
+  setMode(levelName, key, mode) {
+    const level = this.root.find(levelName);
+    if (!level) throw new Error('no level named ' + levelName);
+    if (!['worked', 'shared', 'held'].includes(mode)) throw new Error('unknown mode: ' + mode);
+    if (mode === 'worked' && !level.storeFor(key)) {
+      throw new Error(level.name + ' has nothing to work ' + key + ' out from');
+    }
+    if (mode === 'shared') delete level.conditions[key];
+    level.modes[key] = mode;
+    this.check();
+    this.emit('conditions', { level, key });
+    return mode;
   }
 
   // How far a law reaches. Pass null for everywhere, or { from, to } in
@@ -444,7 +703,13 @@ export class Engine {
 
   snapshotStates() {
     const out = {};
-    for (const level of this.root.descendants()) out[level.name] = JSON.parse(JSON.stringify(level.state));
+    for (const level of this.root.descendants()) {
+      out[level.name] = {
+        state: JSON.parse(JSON.stringify(level.state)),
+        stores: Object.fromEntries(Object.entries(level.stores).map(([k, st]) => [k, st.amount])),
+        conditions: Object.fromEntries(Object.entries(level.conditions).map(([k, v]) => [k, v.toJSON()])),
+      };
+    }
     return out;
   }
 
@@ -455,7 +720,15 @@ export class Engine {
     const last = this.history[this.history.length - 1];
     this.time = last.time;
     for (const level of this.root.descendants()) {
-      if (last.states[level.name]) level.state = JSON.parse(JSON.stringify(last.states[level.name]));
+      const kept = last.states[level.name];
+      if (!kept) continue;
+      level.state = JSON.parse(JSON.stringify(kept.state));
+      for (const [kind, amount] of Object.entries(kept.stores || {})) {
+        if (level.stores[kind]) level.stores[kind].amount = amount;
+      }
+      for (const [key, value] of Object.entries(kept.conditions || {})) {
+        level.conditions[key] = Quantity.fromJSON(value);
+      }
     }
     this.emit('stepped');
     return true;
@@ -474,7 +747,16 @@ export class Engine {
       if (own.length) conditions[level.name] = Object.fromEntries(own.map(([k, v]) => [k, v.toJSON()]));
       for (const law of level.laws) if (!law.enabled) laws[law.name] = false;
     }
-    return { format: 'universe-sim/1', pack: this.packId || null, seed: this.seed, time: this.time, conditions, laws };
+    const modes = {};
+    const stores = {};
+    for (const level of this.root.descendants()) {
+      const own = Object.entries(level.modes).filter(([, m]) => typeof m === 'string');
+      if (own.length) modes[level.name] = Object.fromEntries(own);
+      const held = Object.entries(level.stores).map(([k, st]) => [k, st.amount]);
+      if (held.length) stores[level.name] = Object.fromEntries(held);
+    }
+    return { format: 'universe-sim/1', pack: this.packId || null, seed: this.seed, time: this.time,
+             conditions, laws, modes, stores };
   }
 
   load(saved) {
@@ -483,6 +765,17 @@ export class Engine {
       const level = this.root.find(levelName);
       if (!level) continue;
       for (const [key, value] of Object.entries(values)) level.conditions[key] = Quantity.fromJSON(value);
+    }
+    for (const [levelName, set] of Object.entries(saved.modes || {})) {
+      const level = this.root.find(levelName);
+      if (level) Object.assign(level.modes, set);
+    }
+    for (const [levelName, set] of Object.entries(saved.stores || {})) {
+      const level = this.root.find(levelName);
+      if (!level) continue;
+      for (const [kind, amount] of Object.entries(set)) {
+        if (level.stores[kind]) level.stores[kind].amount = amount;
+      }
     }
     for (const level of this.root.descendants()) {
       for (const law of level.laws) law.setEnabled(!(law.name in (saved.laws || {})));
