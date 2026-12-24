@@ -167,7 +167,7 @@ test('the neuron shares the brain temperature instead of keeping its own', () =>
 
 test('the books balance with the body, brain and Earth all running', () => {
   const { engine } = hot();
-  for (let i = 0; i < 200; i++) engine.step(0.5);
+  for (let i = 0; i < 2000; i++) engine.step(0.05);
   const l = engine.ledger;
   ok(Math.abs(l.error) < Math.abs(l.moved || 1) * 1e-6,
      'heat in, out and stored are out by ' + l.error);

@@ -47,9 +47,9 @@
 <div class="timebar">
   <button class="btn icon" id="rewind" aria-label="Step back">↶</button>
   <button class="btn icon" id="play" aria-label="Pause">❚❚</button>
-  <label class="note" for="speed">slow motion</label>
-  <input type="range" id="speed" min="1" max="200" value="50" aria-label="Slow motion">
-  <span id="speed-text" class="note">50x</span>
+  <label class="note" for="speed">clock</label>
+  <input type="range" id="speed" min="0" max="6" step="1" value="1" aria-label="How fast the clock runs">
+  <span id="speed-text" class="note">20 ms per second</span>
   <span id="clock">0.0 s</span>
   <button class="btn" id="save">Copy save</button>
 </div>

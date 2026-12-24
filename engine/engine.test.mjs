@@ -309,13 +309,15 @@ test('listeners hear about changes', () => {
   }
 });
 
-test('a level says when it is being run too coarsely', () => {
+test('a level waits rather than run at a step it cannot manage', () => {
   const { universe, cell } = build();
   const engine = new Engine(universe);
   engine.step(0.01);
-  eq(cell.coarse, false, 'a step it can manage');
+  eq(cell.paused, false, 'a step it can manage');
+  const was = cell.state.v;
   engine.step(60);                     // far more than 1000 of its steps
-  eq(cell.coarse, true, 'a step it cannot');
+  eq(cell.paused, true, 'a step it cannot');
+  eq(cell.state.v, was, 'a paused level should not have moved');
 });
 
 console.log('\ncollapse');

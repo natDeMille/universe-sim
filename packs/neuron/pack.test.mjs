@@ -141,7 +141,7 @@ test('more iron means more myelin', () => {
   const low = fresh(); const high = fresh();
   low.engine.set('body', 'iron', 5); high.engine.set('body', 'iron', 90);
   low.engine.set('membrane', 'stim', 15); high.engine.set('membrane', 'stim', 15);
-  for (let i = 0; i < 60; i++) { low.engine.step(0.5); high.engine.step(0.5); }
+  for (let i = 0; i < 2000; i++) { low.engine.step(0.01); high.engine.step(0.01); }
   ok(high.engine.root.find('brain').state.myelin > low.engine.root.find('brain').state.myelin + 0.1,
      'myelin: ' + low.engine.root.find('brain').state.myelin.toFixed(2) + ' vs ' + high.engine.root.find('brain').state.myelin.toFixed(2));
 });
@@ -149,7 +149,9 @@ test('a quiet neuron myelinates less than a busy one', () => {
   const quiet = fresh(); const busy = fresh();
   quiet.engine.set('body', 'iron', 90); busy.engine.set('body', 'iron', 90);
   busy.engine.set('membrane', 'stim', 20);
-  for (let i = 0; i < 60; i++) { quiet.engine.step(0.5); busy.engine.step(0.5); }
+  // 10 ms steps: fast enough for myelin to build, fine enough that the
+  // membrane keeps up instead of waiting.
+  for (let i = 0; i < 3000; i++) { quiet.engine.step(0.01); busy.engine.step(0.01); }
   ok(busy.engine.root.find('brain').state.myelin > quiet.engine.root.find('brain').state.myelin,
      'the busy neuron did not myelinate more');
 });
@@ -158,7 +160,7 @@ test('more myelin, faster conduction', () => {
   const brain = engine.root.find('brain');
   engine.set('body', 'iron', 100);
   engine.set('membrane', 'stim', 20);
-  for (let i = 0; i < 40; i++) engine.step(0.5);
+  for (let i = 0; i < 2000; i++) engine.step(0.01);
   ok(brain.state.speed > 1 && brain.state.speed <= 100, 'speed is ' + brain.state.speed);
 });
 test('a cold brain myelinates almost not at all', () => {
@@ -167,7 +169,7 @@ test('a cold brain myelinates almost not at all', () => {
   // The brain works its own temperature out, so to make it cold you hold it
   // cold. Dropping the body alone would take minutes to reach the brain.
   cold.engine.hold('brain', 'temperature', 22);
-  for (let i = 0; i < 40; i++) { cold.engine.step(0.5); warm.engine.step(0.5); }
+  for (let i = 0; i < 2000; i++) { cold.engine.step(0.01); warm.engine.step(0.01); }
   ok(warm.engine.root.find('brain').state.myelin > cold.engine.root.find('brain').state.myelin,
      'the cold body myelinated as fast as the warm one');
 });

@@ -447,14 +447,16 @@ export class Engine {
   }
 
   stepLevel(level, dt) {
-    if (level.status !== 'locked') {
-      const wanted = Math.max(1, Math.ceil(dt / level.timestep));
-      const substeps = Math.min(1000, wanted);
+    const wanted = Math.max(1, Math.ceil(dt / level.timestep));
+    // Past the cap this level cannot keep up with the clock. Running it at a
+    // coarser step would quietly give the wrong answer, so it waits instead,
+    // keeping the last thing it reported. A body warms over hours while a
+    // neuron fires in milliseconds: watching one means pausing the other.
+    level.paused = wanted > 1000;
+    if (level.status !== 'locked' && !level.paused) {
+      const substeps = wanted;
       const sub = dt / substeps;
-      // Past the cap the level is running at a coarser step than it asked
-      // for, so its maths is no longer the maths it promised. Say so rather
-      // than let it be wrong quietly.
-      level.coarse = wanted > substeps;
+      level.coarse = false;
       const context = {
         conditions: level.conditionValues(),
         below: level.below(),

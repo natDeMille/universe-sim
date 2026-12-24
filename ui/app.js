@@ -178,9 +178,9 @@ function drawStage() {
 
   svg.append(ns('text', { x: 24, y: 500, 'font-size': 11, fill: 'var(--mute)' },
     'across ' + metres(current.scale) + ' · scroll or use + and - to move between levels'));
-  if (current.coarse) {
+  if (current.paused) {
     svg.append(ns('text', { x: 24, y: 482, 'font-size': 11, fill: 'var(--risk)' },
-      'running in steps bigger than this level asked for: slow the clock down to trust it'));
+      'waiting: the clock is too fast for this level, so it is holding its last reading'));
   }
 
   if (current.state.myelin !== undefined) {
@@ -332,64 +332,63 @@ function drawInspector() {
   const conditions = el('div', { className: 'card' });
   conditions.append(el('div', { className: 'label', textContent: 'Conditions here' }));
   const effective = current.effectiveConditions();
+  const elsewhere = [];
+  liveFields.length = 0;
   for (const [key, quantity] of Object.entries(effective)) {
     const owner = ownerOf(current, key);
     const own = owner === current;
+    // A level shows what acts on it: what it sets itself, and what its own
+    // laws and requirements ask for. The rest is named below, so nothing is
+    // hidden, without filling the panel with sliders that do nothing here.
+    if (!own && !usesCondition(current, key)) { elsewhere.push(quantity.label || key); continue; }
     const how = owner.modeOf(key);
     const field = el('div', { className: 'field' });
     const label = el('label', { htmlFor: 'c-' + key });
-    const unit = quantity.unit ? ' ' + quantity.unit : '';
-    const reading = round(quantity.value) + unit;
-    label.append(
-      el('span', { textContent: (quantity.label || key) + ' ' }),
-      el('span', { className: 'note',
-        textContent: reading + (own ? '' : ' (from ' + owner.label + ')') }),
-    );
+    const reading = el('span', { className: 'note', textContent: conditionText(owner, key) });
+    label.append(el('span', { textContent: (quantity.label || key) + ' ' }), reading);
     field.append(label);
+    liveFields.push({ owner, key, node: reading });
 
     if (how === 'worked') {
       // The engine is working this one out from what the level holds, so
       // there is nothing to drag. To choose it, hold it.
-      const st = owner.storeFor(key);
-      field.append(el('p', { className: 'note',
-        textContent: 'Worked out from the heat ' + owner.label + ' holds'
-          + (st && st.lastSource ? ', ' + watts(st.lastSource) + ' coming in' : '')
-          + (st && st.lastFlowOut ? ', ' + watts(st.lastFlowOut) + ' leaving' : '') + '.' }));
-      const hold = el('button', { className: 'ghost', textContent: 'Hold it here' });
+      const why = el('p', { className: 'note', textContent: workedText(owner, key) });
+      field.append(why);
+      liveFields.push({ owner, key, node: why, text: workedText });
+      const hold = el('button', { className: 'ghost', textContent: 'Hold it where it is' });
       hold.onclick = () => { engine.hold(owner.name, key, quantity.value); draw(); };
       field.append(hold);
     } else {
-      const input = el('input', {
-        type: 'range', id: 'c-' + key,
-        min: quantity.min ?? 0,
-        max: quantity.max ?? Math.max(100, quantity.value * 2),
-        value: Math.min(quantity.max ?? Infinity, Math.max(quantity.min ?? -Infinity, quantity.value)),
-        step: 'any',
-      });
-      // A condition is changed where it lives, so everything below it feels
-      // the change, not just this level.
-      input.oninput = () => { engine.set(owner.name, key, Number(input.value)); draw(); };
+      const low = quantity.min ?? 0;
+      const high = quantity.max ?? Math.max(100, quantity.value * 2);
+      const input = el('input', { type: 'range', id: 'c-' + key, step: 'any' });
+      input.min = low; input.max = high;
+      input.value = Math.min(high, Math.max(low, quantity.value));
+      // Changing a condition must not rebuild this panel: that would take the
+      // slider out from under the mouse mid-drag. Only the reading changes.
+      input.oninput = () => {
+        try { engine.set(owner.name, key, Number(input.value)); } catch { /* now worked out */ }
+        refreshFields();
+      };
       field.append(input);
       const st = owner.storeFor(key);
       if (st) {
-        // Holding a value costs something, and the engine knows how much.
-        const work = st.held >= 0 ? 'putting in' : 'taking out';
-        const who = owner.modeIsAutomatic(key)
-          ? 'Held by ' + owner.label.toLowerCase() + '\u2019s own thermostat, which is '
-          : 'Held here. Keeping it there is ';
-        field.append(el('p', { className: 'note',
-          textContent: who + work + ' ' + watts(Math.abs(st.held)) + '.' }));
-        if (owner.modeIsAutomatic(key)) {
-          field.append(el('p', { className: 'note',
-            textContent: 'Switch the thermostat off below to let it drift.' }));
-        } else {
-          const free = el('button', { className: 'ghost', textContent: 'Let it work itself out' });
+        const note = el('p', { className: 'note', textContent: heldText(owner, key) });
+        field.append(note);
+        liveFields.push({ owner, key, node: note, text: heldText });
+        if (!owner.modeIsAutomatic(key)) {
+          const free = el('button', { className: 'ghost',
+            textContent: 'Let ' + owner.label + ' work it out instead' });
           free.onclick = () => { engine.setMode(owner.name, key, 'worked'); draw(); };
           field.append(free);
         }
       }
     }
     conditions.append(field);
+  }
+  if (elsewhere.length) {
+    conditions.append(el('p', { className: 'note',
+      textContent: 'Also set further out, and not used here: ' + elsewhere.join(', ') + '.' }));
   }
   box.append(conditions);
 
@@ -444,6 +443,65 @@ function drawInspector() {
 const live = [];
 function refreshLive() {
   for (const { level, node } of live) node.textContent = readings(level);
+  refreshFields();
+}
+
+// The condition readings, kept current without rebuilding the panel, so a
+// slider stays under the mouse while it is being dragged.
+const liveFields = [];
+function refreshFields() {
+  for (const f of liveFields) {
+    f.node.textContent = f.text ? f.text(f.owner, f.key) : conditionText(f.owner, f.key);
+  }
+}
+
+// What a value reads here, and where it is set if that is not here.
+function conditionText(owner, key) {
+  const quantity = owner.effectiveConditions()[key];
+  if (!quantity) return '';
+  const unit = quantity.unit ? ' ' + quantity.unit : '';
+  const here = owner === current;
+  return round(quantity.value) + unit + (here ? '' : ' (set at ' + owner.label + ')');
+}
+
+// Why a worked-out value is what it is: what is coming in and what is leaving.
+function workedText(owner, key) {
+  const st = owner.storeFor(key);
+  const parts = [];
+  if (st && st.lastSource) parts.push(watts(st.lastSource) + ' coming in');
+  if (st && st.lastFlowOut) parts.push(watts(st.lastFlowOut) + ' leaving');
+  const sum = parts.length ? ': ' + parts.join(', ') : '';
+  return 'Worked out from the heat ' + owner.label + ' holds' + sum + '.'
+    + (st && Math.abs(st.lastSource - st.lastFlowOut) < Math.abs(st.lastSource) * 0.01
+        ? ' In and out are level, so it is settled.' : ' It is still moving.');
+}
+
+// What holding a value is costing, which is what a thermostat does.
+function heldText(owner, key) {
+  const st = owner.storeFor(key);
+  if (!st) return '';
+  const amount = watts(Math.abs(st.held));
+  const work = st.held >= 0 ? amount + ' put in' : amount + ' taken out';
+  if (owner.modeIsAutomatic(key)) {
+    return 'Held by ' + owner.label + '\u2019s own thermostat, which is '
+      + (st.held >= 0 ? 'putting in ' : 'taking out ') + amount
+      + '. Switch the thermostat off to let it drift.';
+  }
+  return 'Held here. Keeping it there needs ' + work
+    + '. Let it work itself out and it will go where the heat takes it.';
+}
+
+// Does this level actually use a value, or is it simply in the air around it?
+function usesCondition(level, key) {
+  if (level.conditions[key]) return true;
+  if ((level.requires || []).includes(key)) return true;
+  for (const l of level.path()) {
+    for (const law of l.laws) {
+      if (!law.actsAt(level)) continue;
+      if ((law.requires || []).includes(key)) return true;
+    }
+  }
+  return false;
 }
 
 // Whatever a level reports, written out for a person. The engine does not
@@ -615,8 +673,15 @@ function statusText(level) {
 function goTo(level) {
   if (!level || level === current) return;
   current = level;
+  // Moving to a level sets the clock to one that suits it, unless the person
+  // has already chosen a speed for themselves.
+  if (!paceChosen) { $('#speed').value = String(paceFor(level)); showPace(); }
   draw();
 }
+
+// True once the person has moved the clock themselves, after which it is
+// theirs and nothing moves it for them.
+let paceChosen = false;
 
 function zoomIn() {
   // Into whatever is inside, preferring something that still works.
@@ -663,10 +728,35 @@ function draw() {
   drawInspector();
 }
 
-// A spike lasts about two milliseconds, so the clock runs slowly enough to
-// watch. The slider says how slowly.
-function speed() { return 1 / Number($('#speed').value || 1); }
-$('#speed').oninput = () => { $('#speed-text').textContent = $('#speed').value + 'x'; };
+// ------------------------------------------------------------------ clock
+//
+// A spike lasts two milliseconds and the Earth warms over weeks, so one clock
+// speed cannot suit both. The clock is set in named steps, and moving to a
+// level picks the one that suits it. A level too fine for the clock waits and
+// keeps its last reading rather than run at a step that would be wrong.
+
+const PACE = [
+  { rate: 0.001,   label: '1 ms per second' },
+  { rate: 0.02,    label: '20 ms per second' },
+  { rate: 1,       label: 'real time' },
+  { rate: 60,      label: '1 minute per second' },
+  { rate: 3600,    label: '1 hour per second' },
+  { rate: 86400,   label: '1 day per second' },
+  { rate: 2592000, label: '1 month per second' },
+];
+
+// What suits a level, by how big it is. Anything cell-sized or smaller is
+// watched in milliseconds; a planet is watched in days.
+function paceFor(level) {
+  if (level.scale <= 1e-4) return 1;        // 20 ms per second
+  if (level.scale <= 0.5) return 2;         // real time
+  if (level.scale <= 10) return 3;          // a body, a minute at a time
+  return 5;                                 // a planet, a day at a time
+}
+
+function speed() { return PACE[Number($('#speed').value)].rate; }
+function showPace() { $('#speed-text').textContent = PACE[Number($('#speed').value)].label; }
+$('#speed').oninput = () => { paceChosen = true; showPace(); };
 
 let last = performance.now();
 function frame(now) {
@@ -697,8 +787,13 @@ $('#theme').onclick = () => {
 };
 
 function clockText() {
-  const ms = engine.time * 1000;
-  return ms < 1000 ? ms.toFixed(1) + ' ms' : engine.time.toFixed(2) + ' s';
+  const t = engine.time;
+  if (t < 1) return (t * 1000).toFixed(1) + ' ms';
+  if (t < 180) return t.toFixed(2) + ' s';
+  if (t < 7200) return (t / 60).toFixed(1) + ' min';
+  if (t < 172800) return (t / 3600).toFixed(1) + ' hours';
+  if (t < 7776000) return (t / 86400).toFixed(1) + ' days';
+  return (t / 2592000).toFixed(1) + ' months';
 }
 
 $('#rewind').onclick = () => {
