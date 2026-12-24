@@ -57,6 +57,18 @@ for itself, energy appeared from nowhere whenever two levels ran at different
 speeds. `engine.ledger` reports heat in, heat out, what a thermostat put in,
 what is now stored, and the error between them; a test keeps it at zero.
 
+## How far a change reaches
+
+Everything in a universe is connected, so the useful question is not whether a
+change reaches a level but how much of it arrives. Let go of a slider and
+`engine.reach(level, key)` runs the universe twice, once as it is and once with
+the change, compares what every level reports, and puts everything back. Each
+level comes back as **direct** (its own readings moved), **buffered** (it held
+steady, but its thermostat is working harder), **faint** or **none**, and the
+rail marks them. Nothing is written down in advance, so it works for any
+condition in any pack: raise the sunlight and the Earth lights up while the
+body does not, until you switch its thermostat off.
+
 ## Build order
 
 1. Repo and a page that loads
@@ -65,7 +77,8 @@ what is now stored, and the error between them; a test keeps it at zero.
 4. The workspace: zoom, selection, the inspector
 5. One cross-level chain, demonstrated end to end
 6. Three lessons on top
-7. Heat really moving between levels ← **here**. Diffusion and charge move onto
+7. Heat really moving between levels, and showing how far a change reaches
+   ← **here**. Diffusion and charge move onto
    the same boundary code next, then chemical reactions and gravity.
 
 ## Tests

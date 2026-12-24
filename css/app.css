@@ -127,3 +127,17 @@ select.reach:hover { color: var(--body); border-color: var(--accent); }
 .packs .pack { display: flex; align-items: center; gap: 5px; color: var(--mute); cursor: pointer; font-size: 13px; }
 .packs .pack:hover { color: var(--body); }
 .packs input { accent-color: var(--accent); }
+
+/* How far the last change reached. Measured by the engine, not written down:
+   a level is marked by what it actually did when the change was tried. */
+ul.levels button.felt-direct { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+ul.levels button.felt-buffered { border-color: var(--risk); box-shadow: inset 3px 0 0 var(--risk); }
+ul.levels button.felt-faint { box-shadow: inset 3px 0 0 var(--hair); }
+@keyframes feltpulse {
+  from { transform: translateX(3px); }
+  to { transform: none; }
+}
+ul.levels button.pulse { animation: feltpulse 420ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  ul.levels button.pulse { animation: none; }
+}

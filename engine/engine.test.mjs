@@ -481,6 +481,69 @@ console.log('\nstores, boundaries and balance');
   });
 }
 
+console.log('\nhow far a change reaches');
+{
+  // A room, a box inside it with a heater, and a thermostat holding the box.
+  const rooms = () => {
+    const room = new Level({
+      name: 'room', label: 'Room', scale: 10,
+      conditions: { temperature: q(15, 'C', { min: -10, max: 40 }) },
+      laws: [new Law({ name: 'thermodynamics', label: 'Thermodynamics', provides: ['temperature'] })],
+      summarise: (l) => ({ 'temperature C': l.conditionValues().temperature - 273.15 }),
+    });
+    const box = room.add(new Level({
+      name: 'box', label: 'Box', scale: 1,
+      conditions: { temperature: q(37, 'C', { min: 0, max: 50 }) },
+      modes: { temperature: 'held' },
+      stores: { heat: new Store({ drives: 'temperature', capacity: 2000, conductance: 5,
+                                  source: 110, law: 'thermodynamics' }) },
+      summarise: (l) => ({ 'temperature C': l.conditionValues().temperature - 273.15,
+                           'thermostat W': l.stores.heat.held }),
+    }));
+    return { room, box, engine: new Engine(room) };
+  };
+
+  test('a change reaches the level it is made at', () => {
+    const { engine } = rooms();
+    const found = engine.reach('room', 'temperature');
+    eq(found.room.kind, 'direct', 'the room should feel its own change');
+  });
+
+  test('a held level reads as buffered: steady, but working harder', () => {
+    const { engine } = rooms();
+    const found = engine.reach('room', 'temperature');
+    eq(found.box.kind, 'buffered', 'a thermostat absorbing a change is a buffer');
+  });
+
+  test('with nothing holding it, the change arrives instead of being absorbed', () => {
+    const { engine } = rooms();
+    engine.setMode('box', 'temperature', 'worked');
+    const found = engine.reach('room', 'temperature');
+    ok(['direct', 'faint'].includes(found.box.kind),
+       'expected the change to arrive, got ' + found.box.kind);
+  });
+
+  test('measuring how far a change reaches leaves the universe as it was', () => {
+    const { box, engine } = rooms();
+    for (let i = 0; i < 20; i++) engine.step(1);
+    const before = JSON.stringify(engine.readings());
+    const time = engine.time;
+    const heat = box.stores.heat.amount;
+    engine.reach('room', 'temperature');
+    eq(JSON.stringify(engine.readings()), before, 'the readings changed');
+    close(engine.time, time, 1e-9, 'the clock moved');
+    close(box.stores.heat.amount, heat, 1e-6, 'the store changed');
+  });
+
+  test('a change nothing carries reaches nothing', () => {
+    const { room, engine } = rooms();
+    room.conditions.mood = q(1, '', { min: 0, max: 10 });   // a number no law reads
+    const found = engine.reach('room', 'mood');
+    ok(Object.values(found).every((m) => m.kind === 'none' || m.kind === 'faint'),
+       'a number nothing uses should reach nothing');
+  });
+}
+
 console.log('\nthe chain');
 test('the chain runs from the top down through the level you are on', () => {
   const engine = new Engine(build().universe);

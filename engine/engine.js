@@ -318,6 +318,33 @@ export class Level {
   }
 }
 
+// How much two sets of readings differ, relative to the first, split into the
+// level's own values and what it is spending to hold them.
+// Put a store back exactly as it was, flows and all, so rewinding or asking
+// the universe a question leaves no trace.
+function putStoreBack(store, kept) {
+  if (kept === null || kept === undefined) return;
+  if (typeof kept === 'number') { store.amount = kept; return; }
+  store.amount = kept.amount;
+  store.held = kept.held ?? 0;
+  store.lastFlowOut = kept.out ?? 0;
+  store.lastSource = kept.in ?? 0;
+}
+
+function compareReadings(before = { values: {}, costs: {} }, after = { values: {}, costs: {} }) {
+  const worst = (a = {}, b = {}) => {
+    let most = 0;
+    for (const key of Object.keys(a)) {
+      const was = a[key], now = b[key] ?? was;
+      const size = Math.max(Math.abs(was), Math.abs(now));
+      if (!Number.isFinite(was) || !Number.isFinite(now) || size < 1e-12) continue;
+      most = Math.max(most, Math.abs(now - was) / size);
+    }
+    return most;
+  };
+  return { value: worst(before.values, after.values), cost: worst(before.costs, after.costs) };
+}
+
 function asQuantity(v) {
   if (v instanceof Quantity) return v;
   if (typeof v === 'number') return new Quantity(v, '');
@@ -442,6 +469,9 @@ export class Engine {
     this.time += dt;
     this.stepLevel(this.root, dt);
     this.exchange(dt);
+    // Summaries are read again after the flows, so what a level reports is
+    // what it is now, not what it was before the heat moved.
+    for (const level of this.root.descendants()) level.summary = level.summarise(level) || {};
     this.remember();
     this.emit('stepped');
   }
@@ -473,6 +503,135 @@ export class Engine {
     }
     for (const child of level.children) this.stepLevel(child, dt);
     level.summary = level.summarise(level) || {};
+  }
+
+  // --------------------------------------------------------------- reach
+  //
+  // How far a change actually travels. Everything in a universe is connected,
+  // so the useful question is not whether a change reaches a level but how
+  // much of it arrives. This answers that by trying it: run the universe as it
+  // is, run it again with the change, compare what every level reports, and
+  // put it all back. Nothing here is written down in advance, so it works for
+  // any condition in any pack.
+  //
+  // Each level comes back as one of:
+  //   direct     its own readings moved
+  //   buffered   it held steady, but it is working harder to do so, or a
+  //              level inside it moved while it did not
+  //   faint      something moved, but barely
+  //   none       nothing measurable arrived
+
+  // Everything that moves, kept so it can be put back.
+  snapshot() {
+    const laws = {};
+    for (const level of this.root.descendants()) {
+      for (const law of level.laws) laws[law.name] = law.enabled;
+    }
+    return { time: this.time, states: this.snapshotStates(), laws, ledger: Object.assign({}, this.ledger) };
+  }
+
+  restore(snap) {
+    this.time = snap.time;
+    this.ledger = Object.assign({}, snap.ledger);
+    for (const level of this.root.descendants()) {
+      const kept = snap.states[level.name];
+      if (kept) {
+        level.state = JSON.parse(JSON.stringify(kept.state));
+        for (const [kind, kit] of Object.entries(kept.stores || {})) {
+          if (level.stores[kind]) putStoreBack(level.stores[kind], kit);
+        }
+        level.conditions = {};
+        for (const [key, value] of Object.entries(kept.conditions || {})) {
+          level.conditions[key] = Quantity.fromJSON(value);
+        }
+      }
+      for (const law of level.laws) {
+        if (law.name in snap.laws) law.setEnabled(snap.laws[law.name]);
+      }
+    }
+    for (const level of this.root.descendants()) level.summary = level.summarise(level) || {};
+    this.check();
+    return this;
+  }
+
+  // What every level is reporting, split into what it is and what it costs to
+  // keep it that way. A thermostat working harder is the sign of a buffer.
+  readings(skip = null) {
+    const out = {};
+    for (const level of this.root.descendants()) {
+      const values = {};
+      const costs = {};
+      const holding = Object.values(level.stores).map((st) => st.held);
+      for (const [key, value] of Object.entries(level.summary || {})) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+        // A pack may report what its thermostat is doing. That is the cost of
+        // holding a value, not the value itself, so it belongs on that side.
+        if (holding.includes(value)) costs[key] = value;
+        else values[key] = value;
+      }
+      for (const [key, quantity] of Object.entries(level.conditions)) {
+        // The value someone just moved is not evidence that it reached
+        // anywhere: what matters is everything else that moved with it.
+        if (key !== skip) values['@' + key] = quantity.si;
+      }
+      for (const [kind, st] of Object.entries(level.stores)) costs[kind] = st.held;
+      out[level.name] = { values, costs };
+    }
+    return out;
+  }
+
+  // Run a while from where we are now, with the same random numbers each time
+  // so two runs can be compared, and report what every level says.
+  probe(steps, dt, skip = null) {
+    this.random = makeRandom(this.seed);
+    for (let i = 0; i < steps; i++) this.step(dt);
+    return this.readings(skip);
+  }
+
+  reach(levelName, key, { delta = null, steps = 150 } = {}) {
+    const owner = this.root.find(levelName);
+    if (!owner) throw new Error('no level named ' + levelName);
+    const quantity = owner.conditions[key] || owner.effectiveConditions()[key];
+    if (!quantity) throw new Error('no condition named ' + key);
+    // A nudge big enough to see and small enough to stay sensible.
+    const span = (quantity.max ?? quantity.value * 2) - (quantity.min ?? 0);
+    const nudge = delta ?? (span ? span / 10 : Math.max(1, Math.abs(quantity.value) / 10));
+
+    // Two paces, because a membrane moves in milliseconds and a planet over
+    // days. A level too fine for one pace waits, and shows up in the other.
+    const paces = [Math.max(1e-6, this.root.finestStep() * 40), 60];
+    const worst = {};
+    const snap = this.snapshot();
+    for (const dt of paces) {
+      const before = this.probe(steps, dt, key);
+      this.restore(snap);
+      const was = quantity.value;
+      try { this.set(owner.name, key, was + nudge); } catch { this.restore(snap); continue; }
+      const after = this.probe(steps, dt, key);
+      this.restore(snap);
+      for (const name of Object.keys(before)) {
+        const found = compareReadings(before[name], after[name]);
+        const kept = worst[name];
+        if (!kept || found.value > kept.value || found.cost > kept.cost) {
+          worst[name] = { value: Math.max(found.value, kept ? kept.value : 0),
+                          cost: Math.max(found.cost, kept ? kept.cost : 0) };
+        }
+      }
+    }
+    this.restore(snap);
+
+    // Name what happened at each level, then let a level that held steady
+    // while something inside it moved count as a buffer.
+    const result = {};
+    for (const level of this.root.descendants()) {
+      const m = worst[level.name] || { value: 0, cost: 0 };
+      let kind = 'none';
+      if (m.value >= 0.01) kind = 'direct';
+      else if (m.cost >= 0.01) kind = 'buffered';
+      else if (m.value >= 1e-4 || m.cost >= 1e-4) kind = 'faint';
+      result[level.name] = { kind, value: m.value, cost: m.cost };
+    }
+    return result;
   }
 
   // ------------------------------------------------------------- boundaries
@@ -708,7 +867,8 @@ export class Engine {
     for (const level of this.root.descendants()) {
       out[level.name] = {
         state: JSON.parse(JSON.stringify(level.state)),
-        stores: Object.fromEntries(Object.entries(level.stores).map(([k, st]) => [k, st.amount])),
+        stores: Object.fromEntries(Object.entries(level.stores).map(
+          ([k, st]) => [k, { amount: st.amount, held: st.held, out: st.lastFlowOut, in: st.lastSource }])),
         conditions: Object.fromEntries(Object.entries(level.conditions).map(([k, v]) => [k, v.toJSON()])),
       };
     }
@@ -725,8 +885,8 @@ export class Engine {
       const kept = last.states[level.name];
       if (!kept) continue;
       level.state = JSON.parse(JSON.stringify(kept.state));
-      for (const [kind, amount] of Object.entries(kept.stores || {})) {
-        if (level.stores[kind]) level.stores[kind].amount = amount;
+      for (const [kind, kit] of Object.entries(kept.stores || {})) {
+        if (level.stores[kind]) putStoreBack(level.stores[kind], kit);
       }
       for (const [key, value] of Object.entries(kept.conditions || {})) {
         level.conditions[key] = Quantity.fromJSON(value);

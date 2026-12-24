@@ -108,11 +108,16 @@ function drawRail() {
   for (const level of levelsInOrder()) {
     const button = el('button', { type: 'button' });
     button.setAttribute('aria-current', String(level === current));
+    const felt = reach[level.name];
     button.append(
       el('span', { className: 'dot ' + level.status }),
       el('span', { textContent: level.label, style: 'flex:1' }),
       el('span', { className: 'scale', textContent: metres(level.scale) }),
     );
+    if (felt && felt.kind !== 'none') {
+      button.classList.add('felt-' + felt.kind);
+      button.title = reachWords(felt.kind, level);
+    }
     button.onclick = () => goTo(level);
     list.append(el('li', {}, button));
   }
@@ -370,6 +375,9 @@ function drawInspector() {
         try { engine.set(owner.name, key, Number(input.value)); } catch { /* now worked out */ }
         refreshFields();
       };
+      // Measured when the slider is let go, not while it is moving: it runs
+      // the universe twice, which is too much to do on every pixel.
+      input.onchange = () => showReach(owner, key);
       field.append(input);
       const st = owner.storeFor(key);
       if (st) {
@@ -455,6 +463,52 @@ function refreshFields() {
   }
 }
 
+// ------------------------------------------------------- how far it reached
+//
+// Everything in a universe is connected, so the useful question is how much of
+// a change arrives. Let go of a slider and the engine tries the change twice,
+// measures what every level does, and puts everything back. The levels then
+// show what they felt: it is measured, not written down anywhere.
+
+let reach = {};
+let reachOf = null;        // what was changed, for the line under the rail
+
+function showReach(owner, key) {
+  try {
+    reach = engine.reach(owner.name, key);
+    reachOf = (owner.effectiveConditions()[key]?.label) || key;
+  } catch { reach = {}; reachOf = null; }
+  drawRail();
+  drawReachNote();
+  for (const li of document.querySelectorAll('#levels button')) {
+    li.classList.remove('pulse');
+    void li.offsetWidth;                 // restart the animation
+    li.classList.add('pulse');
+  }
+}
+
+function reachWords(kind, level) {
+  if (kind === 'direct') return level.label + ' feels this directly';
+  if (kind === 'buffered') return level.label + ' holds steady, but works harder to';
+  if (kind === 'faint') return 'barely reaches ' + level.label;
+  return 'nothing reaches ' + level.label;
+}
+
+function drawReachNote() {
+  const node = $('#reach-note');
+  if (!node) return;
+  if (!reachOf) { node.textContent = ''; return; }
+  const named = (kind) => engine.root.descendants()
+    .filter((l) => (reach[l.name] || {}).kind === kind).map((l) => l.label);
+  const parts = [];
+  const direct = named('direct'), buffered = named('buffered'), faint = named('faint');
+  if (direct.length) parts.push('felt at ' + direct.join(', '));
+  if (buffered.length) parts.push('absorbed by ' + buffered.join(', '));
+  if (faint.length) parts.push('barely at ' + faint.join(', '));
+  node.textContent = reachOf + ' · ' + (parts.length ? parts.join(' · ')
+    : 'nothing else depends on more of it right now');
+}
+
 // What a value reads here, and where it is set if that is not here.
 function conditionText(owner, key) {
   const quantity = owner.effectiveConditions()[key];
@@ -495,11 +549,10 @@ function heldText(owner, key) {
 function usesCondition(level, key) {
   if (level.conditions[key]) return true;
   if ((level.requires || []).includes(key)) return true;
-  for (const l of level.path()) {
-    for (const law of l.laws) {
-      if (!law.actsAt(level)) continue;
-      if ((law.requires || []).includes(key)) return true;
-    }
+  // Only the laws attached here. A law on the brain runs at the brain, so
+  // what it needs belongs on the brain's panel, not on the membrane's.
+  for (const law of level.laws) {
+    if (law.actsAt(level) && (law.requires || []).includes(key)) return true;
   }
   return false;
 }
