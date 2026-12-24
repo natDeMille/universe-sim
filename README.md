@@ -35,14 +35,38 @@ level and declare what they require and what they provide. If a level's
 requirements are not met it is marked at risk or locked, which is how "turn off
 this law and see which levels survive" works.
 
+## Heat, and how a value gets decided
+
+Laws are the same everywhere; each level keeps its own state; and only real
+things cross between levels. Heat goes from hot to cold, so a warm body sends
+heat out to the Earth around it, not the other way.
+
+Each value at a level is decided in one of three ways:
+
+- **worked out** from a store, the way the Earth's temperature follows from
+  sunlight coming in and infrared going out;
+- **shared** with the level around it, because it is the same stuff: a neuron
+  is far too small to differ from the brain it sits in;
+- **held** by a person or a thermostat, and the engine records what holding it
+  took, which is what a body's thermostat is doing when the room turns cold.
+
+A **Store** holds an amount of something real (joules now; moles and coulombs
+later) and the level's value follows from it. Flows are worked out **once**, at
+the boundary, and handed to both sides. When each side worked out the same flow
+for itself, energy appeared from nowhere whenever two levels ran at different
+speeds. `engine.ledger` reports heat in, heat out, what a thermostat put in,
+what is now stored, and the error between them; a test keeps it at zero.
+
 ## Build order
 
-1. Repo and a page that loads ← **here**
+1. Repo and a page that loads
 2. The engine: levels, laws, conditions, step
 3. The neuron pack: the real maths from NeuroSim
 4. The workspace: zoom, selection, the inspector
 5. One cross-level chain, demonstrated end to end
 6. Three lessons on top
+7. Heat really moving between levels ← **here**. Diffusion and charge move onto
+   the same boundary code next, then chemical reactions and gravity.
 
 ## Tests
 
@@ -62,6 +86,17 @@ rates scale with temperature (Q10 = 3, referenced to 37 C, so at 37 C the
 numbers are NeuroSim's exactly), and myelination is sped up for teaching,
 since the real thing takes days.
 
+## Where the heat numbers come from
+
+- **Earth**: 240 W absorbed per square metre and a 15 C average surface, from
+  NASA's energy budget. The greenhouse setting (0.385) is what holds back
+  enough infrared to give 15 C; turn it to zero and the surface works out at
+  about -18 C, which is what it would really be.
+- **Body**: about 100 W at rest, of which the brain makes about 15 W and hands
+  to the body across their boundary. 70 kg, 3,500 J per kg per K.
+- **Brain**: 0.66 J per gram per minute, about 15 W for 1.4 kg, which leaves it
+  roughly half a degree above the body.
+
 ## Known simplifications
 
 - Intracellular sodium creeps up over a long run: NeuroSim's pump is tuned
@@ -69,6 +104,15 @@ since the real thing takes days.
   "Why is the inside negative?" lesson says so rather than hiding it.
 - Myelination runs far faster than the real thing, which takes days.
 - Levels above the neuron are summary models, not simulations of their parts.
+- The body, brain and Earth are treated as evenly warm lumps, each with one
+  temperature, and their heat loss is set so that they balance where they
+  really sit. The times they take are the right order, not medical figures.
+- Thermodynamics is not a rule a single particle follows: it appears when
+  there are a lot of them. The particle level is where you can watch it fail,
+  not where the law lives.
+- The membrane is only accurate up to about 25 ms per update, because the
+  engine caps how many substeps it takes. Past that a level is marked coarse
+  and the page says so.
 
 ## Packs
 

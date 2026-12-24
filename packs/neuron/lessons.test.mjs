@@ -34,6 +34,11 @@ function play(lesson, seconds = 6) {
   for (const step of lesson.steps) {
     if (step.level) here = engine.root.find(step.level) || here;
     for (const [name, on] of Object.entries(step.laws || {})) engine.setLaw(name, on);
+    for (const [key, value] of Object.entries(step.hold || {})) {
+      const owner = ownerOf(here, key);
+      if (!owner) throw new Error('no level has a condition called ' + key);
+      engine.hold(owner.name, key, value);
+    }
     // A step the student is meant to do themselves is checked by doing it.
     for (const [key, value] of Object.entries({ ...step.set, ...step.solution })) {
       const owner = ownerOf(here, key);

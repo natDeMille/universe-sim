@@ -96,5 +96,91 @@ for (const p of [core, proteins, neuron, leaf]) {
   });
 }
 
+console.log('\nheat really moving');
+const hot = () => {
+  const u = loadUniverse([proteins, neuron]);
+  return { u, engine: new Engine(u.root) };
+};
+const celsius = (level) => level.conditionValues().temperature - 273.15;
+
+test('the Earth works out about 15 C from sunlight in and infrared out', () => {
+  const u = loadUniverse([]);
+  const engine = new Engine(u.root);
+  engine.setMode('earth', 'temperature', 'worked');
+  for (let i = 0; i < 1500; i++) engine.step(86400);     // four years a day at a time
+  const t = celsius(engine.root.find('earth'));
+  ok(Math.abs(t - 15) < 1, 'the Earth settled at ' + t.toFixed(1) + ' C, not about 15');
+});
+
+test('with no greenhouse the Earth is about -18 C, as it would really be', () => {
+  const u = loadUniverse([]);
+  const engine = new Engine(u.root);
+  engine.setMode('earth', 'temperature', 'worked');
+  engine.set('earth', 'greenhouse', 0);
+  for (let i = 0; i < 5000; i++) engine.step(86400);
+  const t = celsius(engine.root.find('earth'));
+  ok(Math.abs(t + 18) < 2, 'the Earth settled at ' + t.toFixed(1) + ' C, not about -18');
+});
+
+test('a warm body on a 15 C Earth needs no help from its thermostat', () => {
+  const { engine, u } = hot();
+  for (let i = 0; i < 600; i++) engine.step(1);
+  const body = u.root.find('body');
+  ok(Math.abs(body.stores.heat.held) < 2,
+     'the thermostat is doing ' + body.stores.heat.held.toFixed(1) + ' W for nothing');
+});
+
+test('a colder Earth makes the thermostat work harder', () => {
+  const { engine, u } = hot();
+  engine.set('earth', 'temperature', 5);
+  for (let i = 0; i < 600; i++) engine.step(1);
+  const held = u.root.find('body').stores.heat.held;
+  ok(held > 40 && held < 55, 'the thermostat is doing ' + held.toFixed(1) + ' W, expected about 45');
+});
+
+test('with its thermostat off a body drifts toward the air around it', () => {
+  const { engine, u } = hot();
+  engine.set('earth', 'temperature', 5);
+  engine.setLaw('thermostat', false);
+  const body = u.root.find('body');
+  const before = celsius(body);
+  for (let i = 0; i < 3600; i++) engine.step(10);        // ten hours
+  ok(celsius(body) < before - 3, 'the body held its temperature with no thermostat');
+  ok(celsius(body) > 20, 'the body went colder than the heat it makes allows');
+});
+
+test('the brain runs about half a degree warmer than the body', () => {
+  const { engine, u } = hot();
+  for (let i = 0; i < 600; i++) engine.step(1);
+  const gap = celsius(u.root.find('brain')) - celsius(u.root.find('body'));
+  ok(gap > 0.2 && gap < 1, 'the brain is ' + gap.toFixed(2) + ' C above the body');
+});
+
+test('the neuron shares the brain temperature instead of keeping its own', () => {
+  const { engine, u } = hot();
+  const neuronLevel = u.root.find('neuron'), brain = u.root.find('brain');
+  ok(neuronLevel.modeOf('temperature') === 'shared', 'the neuron should share');
+  engine.hold('brain', 'temperature', 30);
+  engine.step(0.01);
+  ok(Math.abs(celsius(neuronLevel) - celsius(brain)) < 1e-6, 'the neuron did not follow the brain');
+});
+
+test('the books balance with the body, brain and Earth all running', () => {
+  const { engine } = hot();
+  for (let i = 0; i < 200; i++) engine.step(0.5);
+  const l = engine.ledger;
+  ok(Math.abs(l.error) < Math.abs(l.moved || 1) * 1e-6,
+     'heat in, out and stored are out by ' + l.error);
+});
+
+test('heat stops crossing when thermodynamics is switched off', () => {
+  const { engine, u } = hot();
+  engine.setLaw('thermodynamics', false);
+  const body = u.root.find('body');
+  const before = body.stores.heat.amount;
+  engine.step(10);
+  ok(Math.abs(body.stores.heat.amount - before) < 1e-6, 'heat moved with the law off');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

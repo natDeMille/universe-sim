@@ -161,10 +161,12 @@ test('more myelin, faster conduction', () => {
   for (let i = 0; i < 40; i++) engine.step(0.5);
   ok(brain.state.speed > 1 && brain.state.speed <= 100, 'speed is ' + brain.state.speed);
 });
-test('a cold body myelinates almost not at all', () => {
+test('a cold brain myelinates almost not at all', () => {
   const cold = fresh(); const warm = fresh();
   for (const t of [cold, warm]) { t.engine.set('body', 'iron', 90); t.engine.set('membrane', 'stim', 15); }
-  cold.engine.set('body', 'temperature', 22);
+  // The brain works its own temperature out, so to make it cold you hold it
+  // cold. Dropping the body alone would take minutes to reach the brain.
+  cold.engine.hold('brain', 'temperature', 22);
   for (let i = 0; i < 40; i++) { cold.engine.step(0.5); warm.engine.step(0.5); }
   ok(warm.engine.root.find('brain').state.myelin > cold.engine.root.find('brain').state.myelin,
      'the cold body myelinated as fast as the warm one');

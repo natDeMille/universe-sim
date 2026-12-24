@@ -6,7 +6,7 @@
 //
 // The membrane maths is NeuroSim's, unchanged; see membrane.js.
 
-import { Level, Law, q } from '../../engine/engine.js';
+import { Level, Law, q, Store } from '../../engine/engine.js';
 import * as proteins from '../proteins/index.js';
 import * as mem from './membrane.js';
 import { lessons } from './lessons.js';
@@ -138,6 +138,19 @@ export function laws() {
 
     // A myelinated axon carries the signal faster: about 1 m/s bare, up to
     // about 100 m/s with thick myelin.
+    // A body does not stay at 37 C because of thermodynamics. Making heat as
+    // fast as you lose it only balances at one outside temperature, so living
+    // things hold their temperature on purpose: shivering, sweating, burning
+    // more fuel. Switch this off and the body goes wherever the heat takes it.
+    thermostat: new Law({
+      name: 'thermostat',
+      label: 'Thermostat',
+      requires: ['temperature'],
+      provides: ['body-temperature-held'],
+      origin: 'body',
+      because: 'Without it a body drifts to whatever temperature its surroundings leave it at.',
+    }),
+
     conduction: new Law({
       name: 'conduction',
       label: 'Conduction',
@@ -170,23 +183,71 @@ export function attach(root, lib) {
   const earth = root.find('earth');
   if (!earth) throw new Error('the neuron pack needs an Earth to stand on');
 
+  // A 70 kg body at rest makes about 100 W and loses it to the air around it.
+  // It is held at 37 C by its thermostat, and the engine records what that
+  // costs: hold it in a colder room and the figure goes up.
+  const BODY_CAPACITY = 70 * 3500;        // joules per K
+  const BODY_LOSS = 100 / (37 - 15);      // W per K, so 100 W balances at 15 C
+  const BRAIN_CAPACITY = 1.4 * 3600;      // joules per K
+  const BRAIN_LOSS = 30;                  // W per K to the body around it
+
   const body = earth.add(new Level({
     name: 'body', label: 'Body', scale: 1.7,
     requires: ['temperature'],
     conditions: {
       temperature: q(37, 'C', { min: 20, max: 45, label: 'Body temperature' }),
       iron: q(25, '', { min: 0, max: 100, label: 'Iron available' }),
+      // 100 W at rest in all, of which the brain makes about 15 W and hands
+      // it to the body through their boundary, so the rest of the body makes
+      // 85 W. Counting the brain's share here too would warm the body twice.
+      metabolism: q(85, 'W', { min: 45, max: 585, label: 'Heat the rest of the body makes' }),
     },
+    // Held while the thermostat is working, worked out from its own heat
+    // store the moment it is not.
+    modes: { temperature: () => (law.thermostat.enabled ? 'held' : 'worked') },
+    stores: {
+      heat: new Store({
+        drives: 'temperature',
+        capacity: BODY_CAPACITY,
+        conductance: BODY_LOSS,
+        law: 'thermodynamics',
+        source: (level) => level.conditionValues().metabolism || 0,
+      }),
+    },
+    laws: [law.thermostat],
+    summarise: (l) => ({
+      'temperature C': l.conditionValues().temperature - 273.15,
+      'thermostat W': l.stores.heat.held,
+      'heat lost W': l.stores.heat.lastFlowOut,
+    }),
   }));
 
+  // A brain runs warm: about 15 W in 1.4 kg, which leaves it roughly half a
+  // degree above the body it sits in. Its temperature is worked out, not told.
   const brain = body.add(new Level({
     name: 'brain', label: 'Brain', scale: 0.15,
     requires: ['temperature', 'iron'],
     requiresBelow: ['neuron'],
     timestep: 0.05,
+    conditions: {
+      temperature: q(37.5, 'C', { min: 20, max: 45, label: 'Brain temperature' }),
+      activity: q(15, 'W', { min: 5, max: 40, label: 'Heat the brain makes' }),
+    },
     state: { myelin: 0.3, speed: 0, firing: 0 },
+    stores: {
+      heat: new Store({
+        drives: 'temperature',
+        capacity: BRAIN_CAPACITY,
+        conductance: BRAIN_LOSS,
+        law: 'thermodynamics',
+        source: (level) => level.conditionValues().activity || 0,
+      }),
+    },
     laws: [law.myelination, law.conduction],
-    summarise: (l) => ({ myelin: l.state.myelin, speed: l.state.speed }),
+    summarise: (l) => ({
+      myelin: l.state.myelin, speed: l.state.speed,
+      'temperature C': l.conditionValues().temperature - 273.15,
+    }),
   }));
 
   const neuron = brain.add(new Level({

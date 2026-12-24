@@ -5,7 +5,17 @@
 // with a temperature, an Earth, and particles you can watch moving. Every
 // other pack is something added on top of it.
 
-import { Level, Law, q } from '../../engine/engine.js';
+import { Level, Law, q, Store } from '../../engine/engine.js';
+
+// Numbers for the Earth level, with where they come from.
+// Sunlight absorbed and the 15 C average: NASA's energy budget.
+// Without the greenhouse effect the surface would sit near -18 C, and that
+// falls out of these numbers rather than being typed in.
+const SIGMA = 5.670374419e-8;      // W per square metre per K^4
+const EARTH_AREA = 5.1e14;         // square metres
+// Two metres of water over the whole surface, as a stand-in for the ocean and
+// the ground that actually hold the heat.
+const EARTH_CAPACITY = 2 * 1000 * 4180 * EARTH_AREA;   // joules per K
 
 // The laws are made fresh for each universe, so two universes open at once
 // can disagree about which are switched on.
@@ -93,10 +103,38 @@ export function build(lib) {
     },
   });
 
+  // The Earth keeps a heat store, so its temperature can be worked out from
+  // sunlight coming in and infrared going out instead of being typed in. It
+  // starts held at 15 C, which is the setting a student can change: hold it
+  // somewhere else, share it, or let it work itself out.
   universe.add(new Level({
     name: 'earth', label: 'Earth', scale: 1.3e7,
     requires: ['temperature'],
-    conditions: { temperature: q(15, 'C', { min: -90, max: 60, label: 'Surface temperature' }) },
+    conditions: {
+      temperature: q(15, 'C', { min: -90, max: 60, label: 'Surface temperature' }),
+      sunlight: q(240, 'W/m2', { min: 0, max: 500, label: 'Sunlight absorbed' }),
+      greenhouse: q(0.385, '', { min: 0, max: 0.95, label: 'Greenhouse effect' }),
+    },
+    modes: { temperature: 'held' },
+    stores: {
+      heat: new Store({
+        drives: 'temperature',
+        capacity: EARTH_CAPACITY,
+        law: 'thermodynamics',
+        source: (level) => (level.conditionValues().sunlight || 0) * EARTH_AREA,
+        // A surface does not lose heat down a wire, it radiates. How much
+        // escapes depends on how much the atmosphere holds back.
+        flow: (here, there, { level }) => {
+          const trapped = Math.min(0.99, Math.max(0, level.conditionValues().greenhouse || 0));
+          return (1 - trapped) * SIGMA * (here ** 4 - there ** 4) * EARTH_AREA;
+        },
+      }),
+    },
+    summarise: (l) => ({
+      'temperature C': l.conditionValues().temperature - 273.15,
+      'sunlight in PW': l.stores.heat.lastSource / 1e15,
+      'infrared out PW': l.stores.heat.lastFlowOut / 1e15,
+    }),
   }));
 
   // Somewhere to see the laws acting, even with no other pack loaded.

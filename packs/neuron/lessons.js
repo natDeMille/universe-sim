@@ -130,8 +130,9 @@ export const lessons = [
       },
       {
         title: 'Take the heat away',
-        text: 'Drop the body temperature to 25 C. The channels slow down, firing falls, and myelination almost stops. One number, felt at every level.',
-        set: { temperature: 25 },
+        text: 'The brain works its own temperature out from the heat it makes, so to choose it you have to hold it. Hold the brain at 25 C. The channels slow down, firing falls, and myelination almost stops: one number, felt at every level.',
+        level: 'brain',
+        hold: { temperature: 25 },
         check: (e) => membrane(e).rate < 40,
         hint: 'The gates themselves are slower now, not just the myelin.',
       },

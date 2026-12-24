@@ -5,11 +5,13 @@ import { Engine } from '../engine/engine.js';
 import { loadUniverse } from '../packs/load.js';
 import { pack as proteins } from '../packs/proteins/index.js';
 import { pack as neuronPack } from '../packs/neuron/index.js';
-import { pack as leafPack } from '../packs/leaf/index.js';
 
 // The core is always loaded. Everything else is added on top, and can be
 // taken away again: that is the whole point of a pack.
-const CATALOGUE = [neuronPack, leafPack];
+// What the app offers. The leaf pack stays in the repository as proof that a
+// pack can be reused somewhere else, and is tested, but it is not on the site:
+// this prototype is the neuro one.
+const CATALOGUE = [neuronPack];
 const loadedIds = new Set(['neuron']);
 
 let universe = null;
@@ -66,6 +68,26 @@ function levelsInOrder(level = engine.root, out = []) {
   out.push(level);
   level.children.forEach((c) => levelsInOrder(c, out));
   return out;
+}
+
+// A number a person can read: enough digits to be useful, never a screenful.
+function round(v) {
+  if (!Number.isFinite(v)) return '-';
+  const a = Math.abs(v);
+  if (a >= 1000) return Math.round(v).toLocaleString();
+  if (a >= 10) return v.toFixed(1);
+  if (a >= 1) return v.toFixed(2);
+  return v.toFixed(3);
+}
+
+// Power, in a unit a person can hold in their head. A planet radiates in
+// petawatts and a body in watts, and both should read plainly.
+function watts(w) {
+  if (!Number.isFinite(w)) return '-';
+  const a = Math.abs(w);
+  const units = [[1e15, 'PW'], [1e12, 'TW'], [1e9, 'GW'], [1e6, 'MW'], [1e3, 'kW']];
+  for (const [size, name] of units) if (a >= size) return round(w / size) + ' ' + name;
+  return round(w) + ' W';
 }
 
 function metres(m) {
@@ -313,24 +335,60 @@ function drawInspector() {
   for (const [key, quantity] of Object.entries(effective)) {
     const owner = ownerOf(current, key);
     const own = owner === current;
+    const how = owner.modeOf(key);
     const field = el('div', { className: 'field' });
     const label = el('label', { htmlFor: 'c-' + key });
     const unit = quantity.unit ? ' ' + quantity.unit : '';
+    const reading = round(quantity.value) + unit;
     label.append(
       el('span', { textContent: (quantity.label || key) + ' ' }),
       el('span', { className: 'note',
-        textContent: quantity.value + unit + (own ? '' : ' (from ' + owner.label + ')') }),
+        textContent: reading + (own ? '' : ' (from ' + owner.label + ')') }),
     );
-    const input = el('input', {
-      type: 'range', id: 'c-' + key,
-      min: quantity.min ?? 0,
-      max: quantity.max ?? Math.max(100, quantity.value * 2),
-      value: quantity.value, step: 'any',
-    });
-    // A condition is changed where it lives, so everything below it feels the
-    // change, not just this level.
-    input.oninput = () => { engine.set(owner.name, key, Number(input.value)); draw(); };
-    field.append(label, input);
+    field.append(label);
+
+    if (how === 'worked') {
+      // The engine is working this one out from what the level holds, so
+      // there is nothing to drag. To choose it, hold it.
+      const st = owner.storeFor(key);
+      field.append(el('p', { className: 'note',
+        textContent: 'Worked out from the heat ' + owner.label + ' holds'
+          + (st && st.lastSource ? ', ' + watts(st.lastSource) + ' coming in' : '')
+          + (st && st.lastFlowOut ? ', ' + watts(st.lastFlowOut) + ' leaving' : '') + '.' }));
+      const hold = el('button', { className: 'ghost', textContent: 'Hold it here' });
+      hold.onclick = () => { engine.hold(owner.name, key, quantity.value); draw(); };
+      field.append(hold);
+    } else {
+      const input = el('input', {
+        type: 'range', id: 'c-' + key,
+        min: quantity.min ?? 0,
+        max: quantity.max ?? Math.max(100, quantity.value * 2),
+        value: Math.min(quantity.max ?? Infinity, Math.max(quantity.min ?? -Infinity, quantity.value)),
+        step: 'any',
+      });
+      // A condition is changed where it lives, so everything below it feels
+      // the change, not just this level.
+      input.oninput = () => { engine.set(owner.name, key, Number(input.value)); draw(); };
+      field.append(input);
+      const st = owner.storeFor(key);
+      if (st) {
+        // Holding a value costs something, and the engine knows how much.
+        const work = st.held >= 0 ? 'putting in' : 'taking out';
+        const who = owner.modeIsAutomatic(key)
+          ? 'Held by ' + owner.label.toLowerCase() + '\u2019s own thermostat, which is '
+          : 'Held here. Keeping it there is ';
+        field.append(el('p', { className: 'note',
+          textContent: who + work + ' ' + watts(Math.abs(st.held)) + '.' }));
+        if (owner.modeIsAutomatic(key)) {
+          field.append(el('p', { className: 'note',
+            textContent: 'Switch the thermostat off below to let it drift.' }));
+        } else {
+          const free = el('button', { className: 'ghost', textContent: 'Let it work itself out' });
+          free.onclick = () => { engine.setMode(owner.name, key, 'worked'); draw(); };
+          field.append(free);
+        }
+      }
+    }
     conditions.append(field);
   }
   box.append(conditions);
@@ -513,6 +571,10 @@ function applyStep() {
   const step = lesson.steps[stepIndex];
   if (step.level) current = engine.root.find(step.level) || current;
   for (const [name, on] of Object.entries(step.laws || {})) engine.setLaw(name, on);
+  for (const [key, value] of Object.entries(step.hold || {})) {
+    const owner = ownerOf(current, key);
+    try { engine.hold(owner.name, key, value); } catch { /* the pack moved on */ }
+  }
   applySet(step.set);
   stepDone = false;
 }
