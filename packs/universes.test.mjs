@@ -33,13 +33,14 @@ test('without heat every level stops', () => {
   const e = open('no-heat');
   ok(locked(e).length === e.root.descendants().length, locked(e).join());
 });
-test('without charge the neuron stops and the Earth does not', () => {
+test('without charge everything alive stops, proteins included, and the Earth does not', () => {
   const l = locked(open('no-charge'));
-  ok(l.includes('neuron') && !l.includes('earth'), l.join());
+  for (const name of ['body', 'brain', 'neuron', 'membrane', 'protein']) ok(l.includes(name), name + ' still works');
+  ok(!l.includes('earth'), l.join());
 });
-test('where nothing spreads the neuron stops and the body does not', () => {
+test('where nothing spreads the neuron stops, but the body and protein do not', () => {
   const l = locked(open('no-diffusion'));
-  ok(l.includes('neuron') && !l.includes('body'), l.join());
+  ok(l.includes('neuron') && !l.includes('body') && !l.includes('protein'), l.join());
 });
 test('the hotter Earth warms by itself, and the body holds steady', () => {
   const e = open('hot-earth'), earth = e.root.find('earth');
