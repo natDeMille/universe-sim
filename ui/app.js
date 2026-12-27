@@ -5,6 +5,8 @@ import { Engine } from '../engine/engine.js';
 import { loadUniverse } from '../packs/load.js';
 import { pack as proteins } from '../packs/proteins/index.js';
 import { pack as neuronPack } from '../packs/neuron/index.js';
+import { findUniverse, applyUniverse } from '../packs/universes.js';
+import { drawExplore, drawClass } from './explore.js';
 
 // The core is always loaded. Everything else is added on top, and can be
 // taken away again: that is the whole point of a pack.
@@ -14,6 +16,8 @@ import { pack as neuronPack } from '../packs/neuron/index.js';
 const CATALOGUE = [neuronPack];
 const loadedIds = new Set(['neuron']);
 
+let chosen = findUniverse('ours');   // which universe is open
+let page = 'explore';               // explore | class | app
 let universe = null;
 let engine = null;
 let lessons = [];
@@ -41,19 +45,26 @@ function sampleTrace() {
 const $ = (sel) => document.querySelector(sel);
 
 function start(keepLevel = null) {
-  const chosen = CATALOGUE.filter((p) => loadedIds.has(p.id));
-  universe = loadUniverse([proteins, ...chosen]);
-  engine = new Engine(universe.root);
-  lessons = universe.lessons;
+  const packs = CATALOGUE.filter((p) => loadedIds.has(p.id));
+  universe = loadUniverse([proteins, ...packs]);
+  engine = applyUniverse(new Engine(universe.root), chosen);
+  // Lessons are written for the real laws, so only our universe has them.
+  lessons = chosen.lessons ? universe.lessons : [];
   window.sim = { engine, universe, get current() { return current; } };
   lesson = null;
   trace.length = 0;
+  reach = {}; reachOf = null; strain = {}; strainFrom = 0; strainChecked = 0;
   current = (keepLevel && engine.root.find(keepLevel))
     || engine.root.find('membrane')
     || engine.root.find('matter')
     || engine.root;
-  if (!lessons.length && mode === 'lessons') mode = 'design';
-  $('#pack-title').textContent = universe.title;
+  if (!lessons.length) mode = 'design';
+  $('#home-name').textContent = chosen.title;
+  $('#pack-title').textContent = chosen.lessons ? universe.title : '';
+  $('#mode').hidden = !lessons.length;
+  showMode();
+  paceChosen = false;
+  $('#speed').value = String(paceFor(current)); showPace();
   drawPacks();
   draw();
 }
@@ -803,7 +814,7 @@ $('.stage').addEventListener('wheel', (e) => {
 }, { passive: false });
 
 addEventListener('keydown', (e) => {
-  if (e.target.matches('input, textarea')) return;
+  if (page !== 'app' || e.target.matches('input, textarea, select')) return;
   if (e.key === '+' || e.key === '=' || e.key === 'ArrowDown') { e.preventDefault(); zoomIn(); }
   if (e.key === '-' || e.key === '_' || e.key === 'ArrowUp') { e.preventDefault(); zoomOut(); }
 });
@@ -860,7 +871,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (playing && engine) {
+  if (page === 'app' && playing && engine) {
     engine.step(dt * speed());
     sampleTrace(); drawStage(); refreshLive(); checkStep();
     $('#clock').textContent = clockText();
@@ -882,19 +893,24 @@ $('#play').onclick = () => {
   $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
 };
 for (const button of document.querySelectorAll('#mode button')) {
-  button.onclick = () => {
-    mode = button.dataset.mode;
-    for (const b of document.querySelectorAll('#mode button')) {
-      b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
-    }
-    draw();
-  };
+  button.onclick = () => { mode = button.dataset.mode; showMode(); draw(); };
+}
+function showMode() {
+  for (const b of document.querySelectorAll('#mode button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  }
 }
 
+function showTheme(light) {
+  document.documentElement.classList.toggle('light', light);
+  $('#theme').textContent = light ? '☾' : '☀';
+}
 $('#theme').onclick = () => {
-  document.documentElement.classList.toggle('light');
-  $('#theme').textContent = document.documentElement.classList.contains('light') ? '☾' : '☀';
+  const light = !document.documentElement.classList.contains('light');
+  showTheme(light);
+  try { localStorage.setItem('theme', light ? 'light' : 'dark'); } catch { /* private window */ }
 };
+try { showTheme(localStorage.getItem('theme') === 'light'); } catch { /* private window */ }
 
 function clockText() {
   const t = engine.time;
@@ -938,5 +954,44 @@ function drawPacks() {
   }
 }
 
-start();
+// ------------------------------------------------------------------- pages
+//
+// The address says where you are, so back, forward and links all work:
+//   #explore              choose a universe
+//   #class                the sample class
+//   #u/ID  #u/ID/LEVEL    inside a universe, at a level
+//   #lessons  #lessons/ID the lessons, in our universe
+// Opening the universe you were already in leaves it exactly as it was.
+
+function open(id, level) {
+  const next = findUniverse(id);
+  if (next !== chosen || !engine) { chosen = next; start(level || next.level); return; }
+  const there = level && engine.root.find(level);
+  if (there) goTo(there);
+}
+
+function route() {
+  const [where, a, b] = location.hash.slice(1).split('/');
+  const known = where === 'u' && findUniverse(a);
+  page = known || where === 'lessons' ? 'app' : where === 'class' ? 'class' : 'explore';
+  document.body.dataset.page = page;
+  if (page === 'explore') drawExplore($('#page-explore'));
+  if (page === 'class') drawClass($('#page-class'), universe && chosen.lessons ? lessons : loadUniverse([proteins, neuronPack]).lessons);
+  if (page !== 'app') { $('#home-name').textContent = 'Universe sim'; scrollTo(0, 0); return; }
+
+  if (known) { mode = 'design'; open(a, b); }
+  else {
+    open('ours');
+    // Unticking the pack takes its lessons away; asking for one brings it back.
+    if (!lessons.length) { loadedIds.add('neuron'); start(); }
+    mode = 'lessons';
+    const picked = lessons.find((l) => l.id === a);
+    if (picked && picked !== lesson) { lesson = picked; stepIndex = 0; applyStep(); }
+  }
+  $('#home-name').textContent = chosen.title;
+  showMode();
+  draw();
+}
+addEventListener('hashchange', route);
+route();
 requestAnimationFrame(frame);

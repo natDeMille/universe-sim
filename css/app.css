@@ -4,12 +4,17 @@
   --ink:#ffffff; --body:#d8dbe2; --mute:#8b93a1; --field:#11141b; --stage:#070910;
   --accent:#4ea8de; --accent-bg:#0f1a2b; --accent-ink:#9ad1ff;
   --ok:#009E73; --risk:#E69F00; --locked:#D55E00;
+  /* One colour per place: view blue, lessons yellow, class green. Always a
+     fill with dark text on it, so yellow stays readable in both themes. */
+  --see:#4ea8de; --learn:#F0E442; --together:#5cc9a0; --make:#e08bb8; --on-colour:#050608;
+  --see-bg:#0f1a2b; --together-page:#08130f;
 }
 :root.light {
   --bg:#f6f7f9; --panel:#ffffff; --sunk:#f0f2f5; --line:#d9dde3; --hair:#e6e9ee;
   --ink:#10141b; --body:#2b313b; --mute:#5c6673; --field:#ffffff; --stage:#eef1f6;
   --accent:#1d6fa5; --accent-bg:#e3eef7; --accent-ink:#13537d;
   --ok:#00705a; --risk:#9a6a00; --locked:#a8420a;
+  --see-bg:#cfe2f3; --together-page:#f0faf5;
 }
 
 * { box-sizing: border-box; }
@@ -26,7 +31,10 @@ header {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
   padding: 8px 18px; border-bottom: 1px solid var(--line);
 }
-header .name { font-size: 18px; font-weight: 700; color: var(--ink); }
+header .name { display: flex; align-items: center; gap: 10px; min-height: 40px; font: 700 18px 'Space Grotesk', Inter, sans-serif; color: var(--ink); text-decoration: none; }
+header .name svg { fill: none; stroke-width: 2; stroke: var(--make); }
+header .name circle + circle { stroke: var(--see); }
+header .name circle + circle + circle { stroke: none; fill: var(--learn); }
 nav.path { color: var(--mute); }
 nav.path b { color: var(--ink); }
 .spacer { flex: 1; }
@@ -148,3 +156,66 @@ ul.levels button.failing { border-color: var(--locked); }
 ul.levels button.failing span:nth-child(2) { color: var(--locked); }
 .field.dial { margin-top: 2px; padding-left: 26px; }
 .field.dial input[type=range] { width: 100%; accent-color: var(--risk); }
+
+.ghost { width: 100%; min-height: 36px; border-radius: 18px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink); cursor: pointer; }
+.ghost:hover { border-color: var(--accent); }
+
+/* Pages. The address picks one; the others are not there. */
+main.page { display: none; }
+body[data-page="app"] #app { display: flex; }
+body[data-page="explore"] #page-explore, body[data-page="class"] #page-class { display: block; }
+body:not([data-page="app"]) :is(.path, .packs, .modes, .timebar, #pack-title) { display: none; }
+[hidden] { display: none !important; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+.explore, .class { flex: 1; min-height: 0; overflow-y: auto; font-size: 16px; }
+.explore h1, .explore h2, .class h1, .class h2, .explore .title { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; color: var(--ink); }
+.explore { padding: 32px max(24px, calc(50% - 670px)) 48px; }
+.explore h1 { font-size: 44px; line-height: 1.1; margin-bottom: 28px; }
+.explore ul, .class ul { list-style: none; margin: 0; padding: 0; }
+
+.rings { display: block; flex: none; fill: none; }
+.rings circle { stroke-width: 2; }
+.rings .ring-0 { stroke: #8b93a1; } .rings .ring-1 { stroke: #4c7fd0; } .rings .ring-2 { stroke: #e08bb8; }
+.rings .ring-3 { stroke: #4ea8de; } .rings .ring-4 { stroke: #E69F00; } .rings .ring-5 { stroke: #c9bd1f; }
+.rings .changed { stroke-width: 6; }
+.rings .core { fill: var(--make); }
+
+.ours { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 40px; padding: 28px 32px; border-radius: 16px; background: var(--see-bg); border: 1px solid var(--see); }
+.ours .rings { width: 200px; }
+.ours .say { flex: 1 1 320px; }
+.ours h2 { font-size: 36px; line-height: 1.1; }
+.ours p { font-size: 17px; margin: 10px 0 18px; }
+.ways { display: flex; flex-wrap: wrap; gap: 10px; }
+.pill { display: inline-flex; align-items: center; min-height: 48px; padding: 0 24px; border-radius: 24px; color: var(--on-colour); font-weight: 600; text-decoration: none; }
+.pill.see { background: var(--see); } .pill.learn { background: var(--learn); }
+.class-link { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; margin-top: 8px; color: var(--ink); text-underline-offset: 4px; }
+.class-link::before { content: ''; width: 11px; height: 11px; border-radius: 6px; background: var(--together); }
+
+.explore .what-if { font-size: 28px; margin: 36px 0 16px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 16px; }
+.universe { height: 100%; display: flex; align-items: center; gap: 24px; padding: 20px 24px; border-radius: 16px; background: var(--panel); border: 2px solid var(--line); color: var(--body); text-decoration: none; transition: transform .18s ease, border-color .18s ease; }
+.universe:hover { transform: translateY(-3px); border-color: var(--see); }
+.universe .rings { width: 128px; }
+.universe .say { display: flex; flex-direction: column; gap: 6px; }
+.universe .title { font-size: 22px; line-height: 1.15; }
+.universe .go { color: var(--accent-ink); font-weight: 600; }
+.later { margin: 24px 0 0; color: var(--mute); font-size: 15px; }
+
+.class { background: var(--together-page); }
+.class .banner { background: var(--together); color: var(--on-colour); padding: 20px max(24px, calc(50% - 670px)); }
+.class .banner h1 { font-size: 36px; color: var(--on-colour); }
+.class-body { display: flex; flex-wrap: wrap; gap: 32px 64px; padding: 28px max(24px, calc(50% - 670px)) 48px; }
+.class-body section { flex: 1 1 320px; }
+.class-body section + section { flex: 2 1 420px; }
+.class h2 { font-size: 22px; }
+.class p { margin: 4px 0 12px; }
+.week a { display: flex; flex-direction: column; gap: 2px; padding: 14px 0 14px 18px; margin-top: 12px; border-left: 12px solid var(--learn); color: var(--body); text-decoration: none; }
+.week .title { font-size: 17px; font-weight: 600; color: var(--ink); }
+.week a:hover .title { text-decoration: underline; }
+.who { display: block; width: 100%; max-width: 560px; margin: 0 auto; font-size: 14px; fill: var(--ink); }
+.who .level { fill: none; stroke: var(--together); stroke-width: 1.5; opacity: .6; }
+.who .hit { fill: var(--together-page); }
+.who .mate { font-weight: 600; }
+.who a:hover .hit { fill: var(--together); }
+@media (prefers-reduced-motion: reduce) { .universe { transition: none; } .universe:hover { transform: none; } }

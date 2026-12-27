@@ -97,6 +97,17 @@ rail marks them. Nothing is written down in advance, so it works for any
 condition in any pack: raise the sunlight and the Earth lights up while the
 body does not, until you switch its thermostat off.
 
+## Choosing a universe
+
+The first page lists the universes in `packs/universes.js`. Each is data: which
+laws are off, which conditions differ, and the level to open on. The engine
+works out what survives, so a card never claims a result. Only our universe has
+lessons, because they are written for the real laws. The class page is a sample
+from `ui/sample-class.js`: no accounts, nothing stored.
+
+The address says where you are: `#explore`, `#class`, `#u/hot-earth`,
+`#u/ours/neuron`, `#lessons/resting`.
+
 ## Build order
 
 1. Repo and a page that loads
@@ -113,6 +124,7 @@ body does not, until you switch its thermostat off.
 
     node engine/engine.test.mjs          # the engine: units, locking, substeps, save, rewind
     node packs/packs.test.mjs            # the core stands alone, packs plug in and come out
+    node packs/universes.test.mjs        # each universe you can choose really changes something
     node packs/neuron/pack.test.mjs      # the neuron: resting potential, spikes, TTX, the iron chain
     node packs/neuron/lessons.test.mjs   # every lesson can actually be finished
 
