@@ -105,8 +105,16 @@ works out what survives, so a card never claims a result. Only our universe has
 lessons, because they are written for the real laws. The class page is a sample
 from `ui/sample-class.js`: no accounts, nothing stored.
 
-The address says where you are: `#explore`, `#class`, `#u/hot-earth`,
+The address says where you are: `#explore`, `#browse`, `#class`, `#u/hot-earth`,
 `#u/ours/neuron`, `#lessons/resting`.
+
+## Choosing lessons
+
+The button in the header names the lesson you are on and opens a drawer with
+the ones you have added, grouped by the pack they come from. Browse is where
+more are found. What you add and finish is kept in the browser. The packages on
+Browse are examples from `ui/browse-examples.js`: they show where posted
+packages would go, and do not run yet.
 
 ## Build order
 
@@ -125,6 +133,7 @@ The address says where you are: `#explore`, `#class`, `#u/hot-earth`,
     node engine/engine.test.mjs          # the engine: units, locking, substeps, save, rewind
     node packs/packs.test.mjs            # the core stands alone, packs plug in and come out
     node packs/universes.test.mjs        # each universe you can choose really changes something
+    node ui/my-lessons.test.mjs          # added and finished lessons are remembered
     node packs/neuron/pack.test.mjs      # the neuron: resting potential, spikes, TTX, the iron chain
     node packs/neuron/lessons.test.mjs   # every lesson can actually be finished
 

@@ -130,12 +130,6 @@ select.reach { background: var(--field); color: var(--mute); border: 1px solid v
   border-radius: 6px; padding: 1px 4px; font: inherit; font-size: 12px; max-width: 130px; }
 select.reach:hover { color: var(--body); border-color: var(--accent); }
 
-/* Which packs are loaded */
-.packs { display: flex; align-items: center; gap: 10px; margin-right: 4px; }
-.packs .pack { display: flex; align-items: center; gap: 5px; color: var(--mute); cursor: pointer; font-size: 13px; }
-.packs .pack:hover { color: var(--body); }
-.packs input { accent-color: var(--accent); }
-
 /* How far the last change reached. Measured by the engine, not written down:
    a level is marked by what it actually did when the change was tried. */
 ul.levels button.felt-direct { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
@@ -163,8 +157,8 @@ ul.levels button.failing span:nth-child(2) { color: var(--locked); }
 /* Pages. The address picks one; the others are not there. */
 main.page { display: none; }
 body[data-page="app"] #app { display: flex; }
-body[data-page="explore"] #page-explore, body[data-page="class"] #page-class { display: block; }
-body:not([data-page="app"]) :is(.path, .packs, .modes, .timebar, #pack-title) { display: none; }
+body[data-page="explore"] #page-explore, body[data-page="class"] #page-class, body[data-page="browse"] #page-browse { display: block; }
+body:not([data-page="app"]) :is(.path, .pick, .modes, .timebar, #pack-title) { display: none; }
 [hidden] { display: none !important; }
 a:focus-visible, button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 
@@ -189,6 +183,8 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--ink); outline-o
 .ways { display: flex; flex-wrap: wrap; gap: 10px; }
 .pill { display: inline-flex; align-items: center; min-height: 48px; padding: 0 24px; border-radius: 24px; color: var(--on-colour); font-weight: 600; text-decoration: none; }
 .pill.see { background: var(--see); } .pill.learn { background: var(--learn); }
+.browse-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; color: var(--ink); text-underline-offset: 4px; }
+.ways + .ways { gap: 0 24px; }
 .class-link { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; margin-top: 8px; color: var(--ink); text-underline-offset: 4px; }
 .class-link::before { content: ''; width: 11px; height: 11px; border-radius: 6px; background: var(--together); }
 
@@ -219,3 +215,67 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--ink); outline-o
 .who .mate { font-weight: 600; }
 .who a:hover .hit { fill: var(--together); }
 @media (prefers-reduced-motion: reduce) { .universe { transition: none; } .universe:hover { transform: none; } }
+
+/* One button for lessons, however many there are. */
+.pick { display: flex; align-items: center; gap: 10px; max-width: 300px; min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--sunk); color: var(--ink); font-weight: 600; cursor: pointer; }
+.pick span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pick::after { content: ''; flex: none; width: 7px; height: 7px; margin-top: -4px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.pick.learn { background: var(--learn); border-color: var(--learn); color: var(--on-colour); }
+a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+
+.drawer { width: min(420px, 100vw); height: 100dvh; max-width: none; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; background: var(--panel); color: var(--body); overflow-y: auto; font-size: 15px; }
+.drawer::backdrop { background: rgba(5, 6, 8, .55); }
+.drawer[open] { animation: drawer-in .24s ease-out; }
+@keyframes drawer-in { from { transform: translateX(100%); } }
+.drawer-top { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; padding: 14px 12px 14px 24px; background: var(--learn); }
+.drawer-top.packages { background: var(--make); }
+.drawer-top h2 { flex: 1; color: var(--on-colour); font: 700 26px 'Space Grotesk', Inter, sans-serif; }
+.close { flex: none; width: 44px; height: 44px; border: 0; border-radius: 22px; background: transparent; color: var(--mute); font-size: 22px; cursor: pointer; }
+.close:hover { color: var(--ink); }
+.drawer-top .close, .drawer-top .close:hover { color: var(--on-colour); }
+.course { padding: 20px 12px 8px 24px; }
+.course h3 { font-size: 16px; }
+.course p { margin: 2px 0 8px; font-size: 13px; }
+.course ul { list-style: none; margin: 0; padding: 0; }
+.course li { display: flex; align-items: center; margin-left: -12px; border-radius: 14px; }
+.course li:hover, .course li.here { background: var(--sunk); }
+.course li.here { box-shadow: inset 5px 0 0 var(--learn); }
+.course li a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 10px 12px; color: var(--body); text-decoration: none; }
+.course li .rings { width: 52px; }
+.course li .title { display: block; color: var(--ink); font-weight: 600; }
+.course li .note { font-size: 13px; }
+.rings .changed { stroke-width: 7; }
+.drawer .empty { padding: 24px 24px 0; }
+.pill.wide { display: flex; justify-content: center; margin: 12px 24px 20px; }
+.drawer details { margin: 0 24px; padding: 14px 0 24px; border-top: 1px solid var(--line); }
+.drawer summary { min-height: 32px; color: var(--ink); cursor: pointer; }
+.drawer .pack { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink); cursor: pointer; }
+.drawer .pack input { width: 18px; height: 18px; accent-color: var(--accent); }
+.lesson .pill { min-height: 40px; margin: 6px 0 10px; }
+
+/* Browse */
+.find { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.kinds { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; }
+.kind { min-height: 44px; padding: 0 20px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-weight: 600; cursor: pointer; }
+.kind[aria-pressed="true"] { background: var(--see); border-color: var(--see); color: var(--on-colour); }
+.kind.is-lesson[aria-pressed="true"] { background: var(--learn); border-color: var(--learn); }
+.kind.is-class[aria-pressed="true"] { background: var(--together); border-color: var(--together); }
+.kind.is-package[aria-pressed="true"] { background: var(--make); border-color: var(--make); }
+.find input { flex: 0 1 300px; min-height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid var(--mute); background: var(--field); color: var(--ink); }
+.shelves section { margin-top: 36px; }
+.shelves h2 { font-size: 26px; }
+.shelves section > .note { margin: 2px 0 14px; font-size: 15px; }
+.item { display: flex; align-items: center; gap: 22px; padding: 18px 22px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--learn); }
+.item.is-class { border-top-color: var(--together); }
+.item.is-package { border-top-color: var(--make); }
+.item .rings { width: 104px; }
+.item .say { flex: 1; min-width: 0; }
+.item .title { font-size: 20px; line-height: 1.2; }
+.item p { margin: 6px 0 12px; }
+.act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.act .pill { min-height: 44px; border: 0; padding: 0 20px; font-size: 15px; cursor: pointer; }
+.act .pill.together { background: var(--together); }
+.act .pill.added { background: transparent; box-shadow: inset 0 0 0 1.5px var(--mute); color: var(--ink); }
+.act > a:not(.pill) { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); text-underline-offset: 4px; }
+@media (max-width: 700px) { header .pick { order: 5; max-width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .drawer[open] { animation: none; } }

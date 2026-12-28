@@ -5,7 +5,7 @@
 import { universes, later } from '../packs/universes.js';
 import { sample } from './sample-class.js';
 
-const make = (tag, props = {}, kids = []) => {
+export const make = (tag, props = {}, kids = []) => {
   const { attrs = {}, ...rest } = props;
   const node = Object.assign(document.createElement(tag), rest);
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
@@ -26,10 +26,12 @@ const RINGS = [
 ];
 const radius = (i) => 96 - i * 15;
 
-function rings(changed) {
+// A small picture of the levels, with the ones that matter drawn thick.
+export function rings(thick) {
+  const marked = [].concat(thick || []);
   const box = svg('svg', { viewBox: '0 0 200 200', 'aria-hidden': 'true', class: 'rings' });
   RINGS.forEach(([name], i) => box.append(svg('circle', {
-    cx: 100, cy: 100, r: radius(i), class: 'ring-' + i + (name === changed ? ' changed' : ''),
+    cx: 100, cy: 100, r: radius(i), class: 'ring-' + i + (marked.includes(name) ? ' changed' : ''),
   })));
   box.append(svg('circle', { cx: 100, cy: 100, r: 5, class: 'core' }));
   return box;
@@ -48,7 +50,10 @@ export function drawExplore(root) {
           make('a', { className: 'pill see', href: '#u/' + ours.id, textContent: 'Enter' }),
           make('a', { className: 'pill learn', href: '#lessons', textContent: 'Lessons' }),
         ]),
-        make('a', { className: 'class-link', href: '#class', textContent: sample.name + ', your sample class' }),
+        make('div', { className: 'ways' }, [
+          make('a', { className: 'class-link', href: '#class', textContent: sample.name + ', your sample class' }),
+          make('a', { className: 'browse-link', href: '#browse', textContent: 'Browse lessons and packages' }),
+        ]),
       ]),
     ]),
     make('h2', { className: 'what-if', textContent: 'What if…' }),
