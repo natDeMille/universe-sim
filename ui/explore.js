@@ -49,6 +49,7 @@ export function drawExplore(root) {
         make('div', { className: 'ways' }, [
           make('a', { className: 'pill see', href: '#u/' + ours.id, textContent: 'Enter' }),
           make('a', { className: 'pill learn', href: '#lessons', textContent: 'Lessons' }),
+          make('a', { className: 'pill make', href: '#design', textContent: 'Design a neuron' }),
         ]),
         make('div', { className: 'ways' }, [
           make('a', { className: 'class-link', href: '#class', textContent: sample.name + ', your sample class' }),

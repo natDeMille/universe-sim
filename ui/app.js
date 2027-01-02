@@ -7,6 +7,7 @@ import { pack as proteins } from '../packs/proteins/index.js';
 import { pack as neuronPack } from '../packs/neuron/index.js';
 import { findUniverse, applyUniverse } from '../packs/universes.js';
 import { drawExplore, drawClass } from './explore.js';
+import { drawDesign, themeChanged } from './design.js';
 import { drawDrawer, drawBrowse } from './library.js';
 import { myLessons } from './my-lessons.js';
 import { sample } from './sample-class.js';
@@ -29,7 +30,7 @@ let playing = true;
 
 // Lessons are data in a pack. The page runs them; the engine knows nothing
 // about them.
-let mode = 'design';            // design | lessons
+let mode = 'design';            // design (the button says View) | lessons
 let lesson = null;
 let storage = null;
 try { storage = localStorage; } catch { /* private window */ }
@@ -916,6 +917,7 @@ function showTheme(light) {
 $('#theme').onclick = () => {
   const light = !document.documentElement.classList.contains('light');
   showTheme(light);
+  themeChanged();
   try { localStorage.setItem('theme', light ? 'light' : 'dark'); } catch { /* private window */ }
 };
 try { showTheme(localStorage.getItem('theme') === 'light'); } catch { /* private window */ }
@@ -979,6 +981,7 @@ $('#drawer').onclick = (e) => { if (e.target === $('#drawer')) $('#drawer').clos
 //   #explore              choose a universe
 //   #class                the sample class
 //   #browse               find lessons, classes and packages
+//   #design               design a neuron; #design/LEVEL/PART opens one part
 //   #u/ID  #u/ID/LEVEL    inside a universe, at a level
 //   #lessons  #lessons/ID the lessons, in our universe
 // Opening the universe you were already in leaves it exactly as it was.
@@ -996,10 +999,11 @@ function visit(hash) { if (location.hash === hash) route(); else location.hash =
 function route() {
   const [where, a, b] = location.hash.slice(1).split('/');
   const known = where === 'u' && findUniverse(a);
-  page = known || where === 'lessons' ? 'app' : where === 'class' || where === 'browse' ? where : 'explore';
+  page = known || where === 'lessons' ? 'app' : ['class', 'browse', 'design'].includes(where) ? where : 'explore';
   document.body.dataset.page = page;
   if (page === 'explore') drawExplore($('#page-explore'));
   if (page === 'class') drawClass($('#page-class'), neuronPack.lessons);
+  if (page === 'design') drawDesign($('#page-design'), a, b);
   if (page === 'browse') {
     drawBrowse($('#page-browse'), {
       courses: CATALOGUE.filter((p) => p.lessons?.length).map((p) => ({ title: p.title, lessons: p.lessons })),
