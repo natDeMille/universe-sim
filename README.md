@@ -97,6 +97,25 @@ rail marks them. Nothing is written down in advance, so it works for any
 condition in any pack: raise the sunlight and the Earth lights up while the
 body does not, until you switch its thermostat off.
 
+## Choosing a universe
+
+The first page lists the universes in `packs/universes.js`. Each is data: which
+laws are off, which conditions differ, and the level to open on. The engine
+works out what survives, so a card never claims a result. Only our universe has
+lessons, because they are written for the real laws. The class page is a sample
+from `ui/sample-class.js`: no accounts, nothing stored.
+
+The address says where you are: `#explore`, `#browse`, `#class`, `#u/hot-earth`,
+`#u/ours/neuron`, `#lessons/resting`.
+
+## Choosing lessons
+
+The button in the header names the lesson you are on and opens a drawer with
+the ones you have added, grouped by the pack they come from. Browse is where
+more are found. What you add and finish is kept in the browser. The packages on
+Browse are examples from `ui/browse-examples.js`: they show where posted
+packages would go, and do not run yet.
+
 ## Build order
 
 1. Repo and a page that loads
@@ -109,12 +128,31 @@ body does not, until you switch its thermostat off.
    ← **here**. Diffusion and charge move onto
    the same boundary code next, then chemical reactions and gravity.
 
+## Designing a neuron
+
+`#design` opens a network of 18 neurons. Open one, pick its type, choose any of
+31 parts and change it; the strip at the bottom follows what that sets off.
+
+- `packs/neuron/anatomy.js` holds the types, the parts and the laws. Each law is
+  one entry saying what it depends on, so the path of a change is worked out
+  from that list and never written by hand. A part with no law says so.
+- `ui/neuron-art.js` holds the drawings, and `ui/design.js` the page.
+- Firing is run 8 times with different random nudges. A change only counts when
+  it is bigger than the spread between those runs.
+
+It uses its own fast summary model and does **not** feed the universe yet: a
+neuron designed here does not appear when you enter one. "Ask AI what else"
+shows ready-made example ideas; there is no AI behind it.
+
 ## Tests
 
     node engine/engine.test.mjs          # the engine: units, locking, substeps, save, rewind
     node packs/packs.test.mjs            # the core stands alone, packs plug in and come out
+    node packs/universes.test.mjs        # each universe you can choose really changes something
+    node ui/my-lessons.test.mjs          # added and finished lessons are remembered
     node packs/neuron/pack.test.mjs      # the neuron: resting potential, spikes, TTX, the iron chain
     node packs/neuron/lessons.test.mjs   # every lesson can actually be finished
+    node packs/neuron/anatomy.test.mjs   # the designer: textbook directions, and no false alarms
 
 No libraries, no install. They print what passed and exit non-zero on a failure.
 
@@ -143,6 +181,8 @@ since the real thing takes days.
 - Intracellular sodium creeps up over a long run: NeuroSim's pump is tuned
   for short runs and is a little slower than the sodium leak at rest. The
   "Why is the inside negative?" lesson says so rather than hiding it.
+- In the neuron designer, directions follow the textbook but the exact amounts
+  come from simplified formulas, not measurements.
 - Myelination runs far faster than the real thing, which takes days.
 - Levels above the neuron are summary models, not simulations of their parts.
 - The body, brain and Earth are treated as evenly warm lumps, each with one

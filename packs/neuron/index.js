@@ -197,7 +197,8 @@ export function attach(root, lib) {
 
   const body = earth.add(new Level({
     name: 'body', label: 'Body', scale: 1.7,
-    requires: ['temperature'],
+    // Charge is what holds its molecules together.
+    requires: ['temperature', 'charge'],
     conditions: {
       temperature: q(37, 'C', { min: 20, max: 45, label: 'Body temperature' }),
       iron: q(25, '', { min: 0, max: 100, label: 'Iron available' }),

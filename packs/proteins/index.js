@@ -14,7 +14,8 @@ export function laws() {
       label: 'Folding',
       // The particles it is made of are inside it, not above it, so that
       // dependency is requiresBelow on the level, not a requirement here.
-      requires: ['temperature'],
+      // Charge is what holds the folds: the attractions along the chain.
+      requires: ['temperature', 'charge'],
       provides: ['folded-protein'],
       because: 'A chain that cannot fold is not a protein, only a string of amino acids.',
       step(level, dt, { conditions }) {
@@ -43,7 +44,7 @@ export function attach(host, lib, { name = 'protein', label = 'Channel protein' 
   const own = lib.use('proteins');
   const protein = host.add(new Level({
     name, label, scale: 5e-9,
-    requires: ['temperature'],
+    requires: ['temperature', 'charge'],
     requiresBelow: [name + '-particles'],
     timestep: 2.5e-5,
     laws: [own.folding, own.gating],

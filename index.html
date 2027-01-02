@@ -4,25 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Universe sim</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@700&display=swap">
 <link rel="stylesheet" href="css/app.css">
 </head>
-<body>
+<body data-page="explore">
 
 <header>
-  <span class="name">Universe sim</span>
+  <a class="name" href="#explore" title="Choose a universe"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12"/><circle cx="13" cy="13" r="7.5"/><circle cx="13" cy="13" r="3"/></svg><span id="home-name">Universe sim</span></a>
   <span class="note" id="pack-title"></span>
   <nav class="path" id="path" aria-label="Where you are"></nav>
   <span class="spacer"></span>
-  <div class="packs" id="packs" aria-label="Packs loaded"></div>
+  <button type="button" class="pick" id="pick" aria-haspopup="dialog"><span id="pick-text"></span></button>
+  <a class="btn design-link" href="#design">Design</a>
+  <a class="btn browse" href="#browse">Browse</a>
   <div class="modes" id="mode" role="group" aria-label="What you are doing">
-    <button type="button" data-mode="design" aria-pressed="true">Design</button>
+    <button type="button" data-mode="design" aria-pressed="true">View</button>
     <button type="button" data-mode="lessons" aria-pressed="false">Lessons</button>
   </div>
   <button class="btn icon" id="theme" aria-label="Light or dark">☀</button>
 </header>
 
-<main class="layout">
+<main class="page explore" id="page-explore"></main>
+<main class="page class" id="page-class"></main>
+<main class="page explore browse-page" id="page-browse"></main>
+<main class="page design" id="page-design"></main>
+<dialog class="drawer" id="drawer" aria-labelledby="drawer-title"></dialog>
+
+<main class="page layout" id="app">
   <aside class="rail">
     <div class="card">
       <div class="label">Levels</div>

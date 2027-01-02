@@ -5,6 +5,12 @@ import { Engine } from '../engine/engine.js';
 import { loadUniverse } from '../packs/load.js';
 import { pack as proteins } from '../packs/proteins/index.js';
 import { pack as neuronPack } from '../packs/neuron/index.js';
+import { findUniverse, applyUniverse } from '../packs/universes.js';
+import { drawExplore, drawClass } from './explore.js';
+import { drawDesign, themeChanged } from './design.js';
+import { drawDrawer, drawBrowse } from './library.js';
+import { myLessons } from './my-lessons.js';
+import { sample } from './sample-class.js';
 
 // The core is always loaded. Everything else is added on top, and can be
 // taken away again: that is the whole point of a pack.
@@ -14,6 +20,8 @@ import { pack as neuronPack } from '../packs/neuron/index.js';
 const CATALOGUE = [neuronPack];
 const loadedIds = new Set(['neuron']);
 
+let chosen = findUniverse('ours');   // which universe is open
+let page = 'explore';               // explore | class | app
 let universe = null;
 let engine = null;
 let lessons = [];
@@ -22,8 +30,12 @@ let playing = true;
 
 // Lessons are data in a pack. The page runs them; the engine knows nothing
 // about them.
-let mode = 'design';            // design | lessons
+let mode = 'design';            // design (the button says View) | lessons
 let lesson = null;
+let storage = null;
+try { storage = localStorage; } catch { /* private window */ }
+// Everyone starts with what the class is doing this week.
+const mine = myLessons(sample.week, storage);
 let stepIndex = 0;
 let stepDone = false;
 
@@ -41,20 +53,26 @@ function sampleTrace() {
 const $ = (sel) => document.querySelector(sel);
 
 function start(keepLevel = null) {
-  const chosen = CATALOGUE.filter((p) => loadedIds.has(p.id));
-  universe = loadUniverse([proteins, ...chosen]);
-  engine = new Engine(universe.root);
-  lessons = universe.lessons;
+  const packs = CATALOGUE.filter((p) => loadedIds.has(p.id));
+  universe = loadUniverse([proteins, ...packs]);
+  engine = applyUniverse(new Engine(universe.root), chosen);
+  // Lessons are written for the real laws, so only our universe has them.
+  lessons = chosen.lessons ? universe.lessons : [];
   window.sim = { engine, universe, get current() { return current; } };
   lesson = null;
   trace.length = 0;
+  reach = {}; reachOf = null; strain = {}; strainFrom = 0; strainChecked = 0;
   current = (keepLevel && engine.root.find(keepLevel))
     || engine.root.find('membrane')
     || engine.root.find('matter')
     || engine.root;
-  if (!lessons.length && mode === 'lessons') mode = 'design';
-  $('#pack-title').textContent = universe.title;
-  drawPacks();
+  if (!lessons.length) mode = 'design';
+  $('#home-name').textContent = chosen.title;
+  $('#pack-title').textContent = chosen.lessons ? universe.title : '';
+  $('#mode').hidden = !lessons.length;
+  showMode();
+  paceChosen = false;
+  $('#speed').value = String(paceFor(current)); showPace();
   draw();
 }
 const el = (tag, props = {}, kids = []) => {
@@ -676,21 +694,22 @@ function lessonCard() {
     if (!lessons.length) {
       card.append(el('p', { className: 'note', textContent: 'No pack with lessons is loaded.' }));
     }
-    for (const l of lessons) {
+    for (const l of mine.from(lessons)) {
       const item = el('button', { type: 'button', className: 'lesson-pick' });
-      item.append(el('span', { className: 'who', textContent: l.title }),
+      item.append(el('span', { className: 'who', textContent: (mine.isDone(l.id) ? '✓ ' : '') + l.title }),
                   el('span', { className: 'note', textContent: l.blurb }));
-      item.onclick = () => { lesson = l; stepIndex = 0; stepDone = false; applyStep(); draw(); };
+      item.onclick = () => { visit('#lessons/' + l.id); };
       card.append(item);
     }
+    if (lessons.length) card.append(el('a', { className: 'pill learn', href: '#browse', textContent: '+ Add lessons' }));
     card.append(el('p', { className: 'note', textContent: 'Each one sets the simulation up for you. You can change anything at any time.' }));
     return card;
   }
 
   const step = lesson.steps[stepIndex];
   const top = el('div', { className: 'lesson-top' });
-  const back = el('button', { type: 'button', className: 'crumb', textContent: '← all lessons' });
-  back.onclick = () => { lesson = null; draw(); };
+  const back = el('button', { type: 'button', className: 'crumb', textContent: '← my lessons' });
+  back.onclick = () => { visit('#lessons'); };
   top.append(back, el('span', { className: 'note', textContent: 'step ' + (stepIndex + 1) + ' of ' + lesson.steps.length }));
   card.append(top);
 
@@ -713,7 +732,7 @@ function lessonCard() {
   next.textContent = stepIndex + 1 < lesson.steps.length ? 'Next step' : 'Finish';
   next.onclick = () => {
     if (stepIndex + 1 < lesson.steps.length) { stepIndex += 1; stepDone = false; applyStep(); }
-    else { lesson = null; }
+    else { mine.finish(lesson.id); visit('#lessons'); return; }
     draw();
   };
   row.append(again, next);
@@ -803,7 +822,7 @@ $('.stage').addEventListener('wheel', (e) => {
 }, { passive: false });
 
 addEventListener('keydown', (e) => {
-  if (e.target.matches('input, textarea')) return;
+  if (page !== 'app' || e.target.matches('input, textarea, select')) return;
   if (e.key === '+' || e.key === '=' || e.key === 'ArrowDown') { e.preventDefault(); zoomIn(); }
   if (e.key === '-' || e.key === '_' || e.key === 'ArrowUp') { e.preventDefault(); zoomOut(); }
 });
@@ -819,6 +838,7 @@ function draw() {
     link.onclick = () => goTo(level);
     crumbs.append(link);
   });
+  drawPick();
   $('#zoom-in').disabled = current.children.length === 0;
   $('#zoom-out').disabled = !current.parent;
   drawRail();
@@ -860,7 +880,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (playing && engine) {
+  if (page === 'app' && playing && engine) {
     engine.step(dt * speed());
     sampleTrace(); drawStage(); refreshLive(); checkStep();
     $('#clock').textContent = clockText();
@@ -882,19 +902,25 @@ $('#play').onclick = () => {
   $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
 };
 for (const button of document.querySelectorAll('#mode button')) {
-  button.onclick = () => {
-    mode = button.dataset.mode;
-    for (const b of document.querySelectorAll('#mode button')) {
-      b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
-    }
-    draw();
-  };
+  button.onclick = () => { mode = button.dataset.mode; showMode(); draw(); };
+}
+function showMode() {
+  for (const b of document.querySelectorAll('#mode button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  }
 }
 
+function showTheme(light) {
+  document.documentElement.classList.toggle('light', light);
+  $('#theme').textContent = light ? '☾' : '☀';
+}
 $('#theme').onclick = () => {
-  document.documentElement.classList.toggle('light');
-  $('#theme').textContent = document.documentElement.classList.contains('light') ? '☾' : '☀';
+  const light = !document.documentElement.classList.contains('light');
+  showTheme(light);
+  themeChanged();
+  try { localStorage.setItem('theme', light ? 'light' : 'dark'); } catch { /* private window */ }
 };
+try { showTheme(localStorage.getItem('theme') === 'light'); } catch { /* private window */ }
 
 function clockText() {
   const t = engine.time;
@@ -920,23 +946,89 @@ $('#save').onclick = () => {
   );
 };
 
-// Which packs are loaded, as a list you can change.
-function drawPacks() {
-  const box = $('#packs');
-  box.replaceChildren();
-  box.append(el('span', { className: 'note', textContent: 'Core' }));
-  for (const p of CATALOGUE) {
-    const label = el('label', { className: 'pack' });
-    const tick = el('input', { type: 'checkbox', checked: loadedIds.has(p.id) });
-    tick.title = p.blurb || p.title;
-    tick.onchange = () => {
-      if (tick.checked) loadedIds.add(p.id); else loadedIds.delete(p.id);
-      start(current && current.name);
-    };
-    label.append(tick, el('span', { textContent: p.title }));
-    box.append(label);
-  }
+// Lessons and packages are chosen in a drawer, so the header holds one button
+// however many there are.
+function drawPick() {
+  $('#pick').classList.toggle('learn', lessons.length > 0);
+  $('#pick-text').textContent = !chosen.lessons || !lessons.length ? 'Packages'
+    : lesson ? lesson.title : 'Choose a lesson';
 }
 
-start();
+const courses = () => universe.packs.filter((p) => p.lessons?.length).map((p) => ({ title: p.title, lessons: p.lessons }));
+
+function drawPanel() {
+  drawDrawer($('#drawer'), {
+    courses: lessons.length ? courses() : null,
+    mine,
+    current: mode === 'lessons' && lesson ? lesson.id : null,
+    packs: CATALOGUE.map((p) => ({ id: p.id, title: p.title, on: loadedIds.has(p.id) })),
+    onOpen: (id) => visit('#lessons/' + id),
+    onRemove: (id) => { mine.remove(id); if (lesson && lesson.id === id) lesson = null; drawPanel(); draw(); },
+    onPack: (id, on) => {
+      if (on) loadedIds.add(id); else loadedIds.delete(id);
+      start(current && current.name);
+      drawPanel();
+    },
+  });
+}
+$('#pick').onclick = () => { drawPanel(); $('#drawer').showModal(); };
+// A click on the dimmed page around the drawer closes it.
+$('#drawer').onclick = (e) => { if (e.target === $('#drawer')) $('#drawer').close(); };
+
+// ------------------------------------------------------------------- pages
+//
+// The address says where you are, so back, forward and links all work:
+//   #explore              choose a universe
+//   #class                the sample class
+//   #browse               find lessons, classes and packages
+//   #design               design a neuron; #design/LEVEL/PART opens one part
+//   #u/ID  #u/ID/LEVEL    inside a universe, at a level
+//   #lessons  #lessons/ID the lessons, in our universe
+// Opening the universe you were already in leaves it exactly as it was.
+
+function open(id, level) {
+  const next = findUniverse(id);
+  if (next !== chosen || !engine) { chosen = next; start(level || next.level); return; }
+  const there = level && engine.root.find(level);
+  if (there) goTo(there);
+}
+
+// Go to an address, even the one already showing: you may have wandered off it.
+function visit(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+
+function route() {
+  const [where, a, b] = location.hash.slice(1).split('/');
+  const known = where === 'u' && findUniverse(a);
+  page = known || where === 'lessons' ? 'app' : ['class', 'browse', 'design'].includes(where) ? where : 'explore';
+  document.body.dataset.page = page;
+  if (page === 'explore') drawExplore($('#page-explore'));
+  if (page === 'class') drawClass($('#page-class'), neuronPack.lessons);
+  if (page === 'design') drawDesign($('#page-design'), a, b);
+  if (page === 'browse') {
+    drawBrowse($('#page-browse'), {
+      courses: CATALOGUE.filter((p) => p.lessons?.length).map((p) => ({ title: p.title, lessons: p.lessons })),
+      mine, onAdd: mine.add, onRemove: mine.remove,
+    });
+  }
+  if ($('#drawer').open) $('#drawer').close();
+  if (page !== 'app') { $('#home-name').textContent = 'Universe sim'; scrollTo(0, 0); return; }
+
+  if (known) { mode = 'design'; open(a, b); }
+  else {
+    open('ours');
+    // Unticking the pack takes its lessons away; asking for one brings it back.
+    if (!lessons.length) { loadedIds.add('neuron'); start(); }
+    mode = 'lessons';
+    const picked = lessons.find((l) => l.id === a);
+    // Opening a lesson adds it, so it is there to come back to.
+    if (picked) mine.add(picked.id);
+    if (picked && picked !== lesson) { lesson = picked; stepIndex = 0; applyStep(); }
+    if (!picked) lesson = null;
+  }
+  $('#home-name').textContent = chosen.title;
+  showMode();
+  draw();
+}
+addEventListener('hashchange', route);
+route();
 requestAnimationFrame(frame);
